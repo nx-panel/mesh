@@ -191,6 +191,6 @@
   "health": "/health",
   "ui": "/",
   "requires": {
-    "panel": ">=0.2.2"
+    "panel": ">=0.3.0"
   }
 }

@@ -20,7 +20,7 @@ the tailscale endpoint as its detour.
   the endpoint to you. Add it to the templates whose nodes should join.
   A node you delete in the panel is removed from the tailnet once it has
   been offline for ten minutes, and so is a node's older device once the
-  node has a newer one. NX Mesh needs panel 0.2.2 or later, which names
+  node has a newer one. NX Mesh needs panel 0.3.0 or later, which names
   each node's device after the node.
 - **The fleet key** is reusable, tagged `tag:nx-node`, and never expires or
   changes on its own. A new key makes every node a new device with a new
