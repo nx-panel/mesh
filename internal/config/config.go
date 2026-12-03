@@ -14,6 +14,8 @@ import (
 
 	"github.com/nx-panel/addon-kit/addon"
 	"github.com/nx-panel/addon-kit/web"
+
+	"github.com/nx-panel/mesh/internal/controlurl"
 )
 
 // DefaultSTUNPort is the STUN responder's port when the install does not
@@ -46,8 +48,10 @@ type Config struct {
 	// TrustedProxies are the reverse proxies in front of NX Mesh whose
 	// X-Forwarded-For is believed; empty trusts none.
 	TrustedProxies string
-	// Listen is the address the port and the STUN responder are bound on;
-	// empty is every interface.
+	// Listen is the address the TCP port is bound on; empty is every
+	// interface. The STUN responder answers on every interface whatever it
+	// says: a reverse proxy in front of the port carries no UDP, and a node
+	// must reach STUN directly or it learns nothing.
 	Listen string
 	// LogLevel is Headscale's log level (debug, info, warn, error).
 	LogLevel string
@@ -71,6 +75,12 @@ func Load() (Config, error) {
 		Listen:         strings.Trim(strings.TrimSpace(addon.Option("listen")), "[]"),
 		LogLevel:       strings.ToLower(env("NX_MESH_LOG_LEVEL", "warn")),
 	}
+	if n, err := strconv.Atoi(c.Port); err != nil || n < 1 || n > 65535 {
+		return c, fmt.Errorf("port must be a TCP port: %q", c.Port)
+	}
+	if !slices.Contains(logLevels, c.LogLevel) {
+		return c, fmt.Errorf("NX_MESH_LOG_LEVEL must be one of %s: %q", strings.Join(logLevels, ", "), c.LogLevel)
+	}
 	stun, err := strconv.Atoi(option("stun_port", strconv.Itoa(DefaultSTUNPort)))
 	if err != nil || stun < 0 || stun > 65535 {
 		return c, fmt.Errorf("stun_port must be a port, or 0 for none: %q", addon.Option("stun_port"))
@@ -86,6 +96,11 @@ func Load() (Config, error) {
 	if err := web.CheckBase(base, PublicPaths...); err != nil {
 		return c, fmt.Errorf("base_path: %w", err)
 	}
+	for _, name := range AdminRoots {
+		if strings.EqualFold(base, "/"+name) {
+			return c, fmt.Errorf("base_path: %s is the name of one of the admin's own pages; choose another", base)
+		}
+	}
 	c.BasePath = base
 	if c.Listen != "" {
 		if _, err := netip.ParseAddr(c.Listen); err != nil {
@@ -95,8 +110,8 @@ func Load() (Config, error) {
 	if c.PublicURL == "" {
 		return c, fmt.Errorf("public_url is required: the address the nodes reach NX Mesh at, such as https://mesh.example.com:8098")
 	}
-	if web.HostOf(c.PublicURL) == "" {
-		return c, fmt.Errorf("public_url must be an http(s) URL: %q", c.PublicURL)
+	if err := controlurl.Check(c.PublicURL); err != nil {
+		return c, fmt.Errorf("public_url: %w", err)
 	}
 	return c, nil
 }
@@ -104,6 +119,18 @@ func Load() (Config, error) {
 // PublicPaths are the paths Headscale answers at the root, outside the
 // admin's base path: the ones a Tailscale client asks for.
 var PublicPaths = []string{"/key", "/ts2021", "/register/", "/auth/", "/machine/", "/robots.txt"}
+
+// logLevels are the Headscale log levels NX_MESH_LOG_LEVEL takes: one it
+// cannot read would turn on its debug log, not refuse.
+var logLevels = []string{"trace", "debug", "info", "warn", "error"}
+
+// AdminRoots are the first path segments of the admin's own pages
+// (internal/web's routes): a base path named like one would send the
+// admin's redirects in a loop, or to the wrong page.
+var AdminRoots = []string{
+	"login", "logout", "lang", "confirm.js", "key", "sync", "endpoint",
+	"panel", "devices", "policy", "account", ".well-known",
+}
 
 // Addr is where the port listens.
 func (c Config) Addr() string { return net.JoinHostPort(c.Listen, c.Port) }
@@ -115,7 +142,7 @@ func (c Config) STUN() (public, listen string) {
 		return "", ""
 	}
 	port := strconv.Itoa(c.STUNPort)
-	return net.JoinHostPort(web.HostOf(c.PublicURL), port), net.JoinHostPort(c.Listen, port)
+	return net.JoinHostPort(web.HostOf(c.PublicURL), port), ":" + port
 }
 
 func option(key, def string) string {

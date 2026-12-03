@@ -10,15 +10,16 @@ name: release
 on:
   push:
     tags: ["v*"]
+# Each job holds only what it needs: the checks, which run the tests and a
+# tool fetched with go install, can write nothing.
 permissions:
-  contents: write
-  packages: write
+  contents: read
 jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: the manifest names this release and NX signed it
@@ -29,18 +30,30 @@ jobs:
           kit() { go run github.com/nx-panel/addon-kit/cmd/nx-addon "$@"; }
           kit check nx-addon.json
           [ "$(kit verify nx-addon.json)" = "signed by: NX" ] || { echo "nx-addon.json is not signed by NX: run scripts/sign.sh"; exit 1; }
+      # A release ships only what CI's checks pass on: the tests, and a
+      # THIRD_PARTY_LICENSES that is current for what is compiled in.
+      - name: tests
+        run: go test -count=1 ./...
+      - name: THIRD_PARTY_LICENSES is current
+        run: |
+          go install github.com/google/go-licenses/v2@v2.0.1
+          scripts/licenses.sh --check
 
   image:
     needs: check
+    permissions:
+      contents: read
+      packages: write
     uses: ./.github/workflows/docker.yml
-    secrets: inherit
 
   release:
     needs: image
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: binaries
@@ -48,9 +61,18 @@ jobs:
           mkdir dist
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w" -o mesh .
-            tar -czf "dist/mesh-linux-${arch}.tar.gz" mesh THIRD_PARTY_LICENSES
+            tar -czf "dist/mesh-linux-${arch}.tar.gz" mesh LICENSE THIRD_PARTY_LICENSES
           done
-          cp nx-addon.json install.sh THIRD_PARTY_LICENSES dist/
+          cp nx-addon.json install.sh LICENSE THIRD_PARTY_LICENSES dist/
+          # The docker install's compose file names the image by the digest
+          # this release built, so whoever checks compose.yml against the
+          # signed SHA256SUMS (SHA256SUMS.sig) has checked the program the
+          # container runs too. install.sh itself compares it only with the
+          # release's SHA256SUMS, not its signature.
+          digest="${{ needs.image.outputs.digest }}"
+          case "$digest" in sha256:*) ;; *) echo "the image job gave no digest"; exit 1 ;; esac
+          sed "s#^    image: .*#    image: ghcr.io/nx-panel/mesh@${digest}#" deploy/compose.yml >dist/compose.yml
+          grep -q "@${digest}" dist/compose.yml
           (cd dist && sha256sum * > SHA256SUMS)
       - name: release
         env:
@@ -65,11 +87,13 @@ jobs:
     needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write # uploads SHA256SUMS.sig to the release
     environment: release-signing
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # For `go run` of addon-kit's nx-addon, at the version go.mod requires.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - name: sign SHA256SUMS

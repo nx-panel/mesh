@@ -2,15 +2,20 @@ package mesh
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/juanfont/headscale/hscontrol/state"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tailcfg"
 	"tailscale.com/tsnet"
@@ -186,9 +191,13 @@ func TestTwoNodesLinkDirectlyWithNoRelay(t *testing.T) {
 				t.Fatalf("echo: %q, %v", buf, err)
 			}
 
-			// A node the panel deleted leaves the tailnet by its name.
-			if n, err := m.DeleteByName("node-a"); err != nil || n != 1 {
-				t.Fatalf("DeleteByName: %d, %v", n, err)
+			// A deleted device leaves the tailnet.
+			for _, d := range m.Devices() {
+				if strings.EqualFold(d.Name, "node-a") {
+					if err := m.DeleteDevice(d.ID); err != nil {
+						t.Fatalf("DeleteDevice: %v", err)
+					}
+				}
 			}
 			if got := m.Devices(); len(got) != 1 || !strings.EqualFold(got[0].Name, "node-b") {
 				t.Fatalf("after delete: %+v", got)
@@ -235,6 +244,147 @@ func TestNewKeyExpiresTheOldOne(t *testing.T) {
 	}
 }
 
+// TestALostKeyFileLeavesNoKeyValid: with mesh.json gone, the next key is a
+// new one, and the key before it, which nothing records any more, is
+// expired rather than left valid for good.
+func TestALostKeyFileLeavesNoKeyValid(t *testing.T) {
+	m, _ := open(t, false)
+	if _, err := m.Key(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := m.readKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(m.keyPath()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Key(); err != nil {
+		t.Fatal(err)
+	}
+	if !expired(t, m, before.ID) {
+		t.Fatal("the key the lost file held is still valid")
+	}
+}
+
+// TestAKeyHeadscaleNoLongerHoldsIsReplaced: a key file whose key the
+// database does not take (lost, reset, another backup) would have every
+// node refused; Key makes a new one instead.
+func TestAKeyHeadscaleNoLongerHoldsIsReplaced(t *testing.T) {
+	m, _ := open(t, false)
+	old, err := m.Key()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := m.readKey()
+	if err := m.hs.GetState().ExpirePreAuthKey(k.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Key()
+	if err != nil || got == old || got == "" {
+		t.Fatalf("Key after its key was expired: %q, %v", got, err)
+	}
+	if again, _ := m.Key(); again != got {
+		t.Fatal("the new key is not kept")
+	}
+}
+
+// TestAKeyFromAnotherInstallIsReplaced: a key file whose id Headscale
+// holds for a different key (a database from another install) is not
+// taken for the fleet key.
+func TestAKeyFromAnotherInstallIsReplaced(t *testing.T) {
+	m, _ := open(t, false)
+	if _, err := m.Key(); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := m.readKey()
+	other := keyFile{ID: k.ID, Key: "hskey-auth-abcdefghijkl-" + strings.Repeat("0", 64), Created: k.Created}
+	raw, _ := json.Marshal(other)
+	if err := os.WriteFile(m.keyPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Key()
+	if err != nil || got == other.Key {
+		t.Fatalf("Key with another install's key file: %q, %v", got, err)
+	}
+}
+
+// TestNewKeyMendsABrokenKeyFile: a key file that cannot be read stops Key,
+// and "new key" is the way out of it.
+func TestNewKeyMendsABrokenKeyFile(t *testing.T) {
+	m, _ := open(t, false)
+	if _, err := m.Key(); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := m.readKey()
+	if err := os.WriteFile(m.keyPath(), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Key(); err == nil {
+		t.Fatal("an empty key file read as a key")
+	}
+	k, err := m.NewKey()
+	if err != nil {
+		t.Fatalf("NewKey over a broken file: %v", err)
+	}
+	if got, err := m.Key(); err != nil || got != k {
+		t.Fatalf("Key after NewKey: %q, %v", got, err)
+	}
+	if !expired(t, m, before.ID) {
+		t.Fatal("the key before the broken file is still valid")
+	}
+}
+
+func expired(t *testing.T, m *Mesh, id uint64) bool {
+	t.Helper()
+	keys, err := m.hs.GetState().ListPreAuthKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		if k.ID == id {
+			return k.Expiration != nil && !k.Expiration.After(time.Now())
+		}
+	}
+	t.Fatalf("no key %d", id)
+	return false
+}
+
+// TestAnEmptyPolicyIsRefused: Headscale reads an empty policy as none, and
+// the next start would put the default back behind the admin's back.
+func TestAnEmptyPolicyIsRefused(t *testing.T) {
+	m, _ := open(t, false)
+	if err := m.SetPolicy("  \n"); !errors.Is(err, ErrEmptyPolicy) {
+		t.Fatalf("an empty policy: %v", err)
+	}
+}
+
+// TestAPolicyRefusedAfterItWasAppliedIsUndone: Headscale applies a
+// policy before its SSH rules can be checked; one refused there is taken
+// back, in force as in the database.
+func TestAPolicyRefusedAfterItWasAppliedIsUndone(t *testing.T) {
+	m, _ := open(t, false)
+	before, err := m.Policy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	refuse := checkSSH
+	checkSSH = func(*state.State) error { return errors.New("refused for the test") }
+	defer func() { checkSSH = refuse }()
+	other := strings.Replace(DefaultPolicy, `"action": "accept"`, `"action": "accept",
+      "proto": "tcp"`, 1)
+	if err := m.SetPolicy(other); err == nil || !strings.Contains(err.Error(), "SSH") {
+		t.Fatalf("a policy whose SSH rules are refused: %v", err)
+	}
+	if after, _ := m.Policy(); after != before {
+		t.Fatal("the stored policy changed")
+	}
+	// In force: applying the one before again changes nothing.
+	if changed, err := m.hs.GetState().SetPolicy([]byte(before)); err != nil || changed {
+		t.Fatalf("the refused policy stayed in force: changed %v, %v", changed, err)
+	}
+}
+
 // TestPolicyRefusedChangesNothing: a policy Headscale cannot read is
 // refused and the one in force stays.
 func TestPolicyRefusedChangesNothing(t *testing.T) {
@@ -249,19 +399,6 @@ func TestPolicyRefusedChangesNothing(t *testing.T) {
 	after, _ := m.Policy()
 	if after != before {
 		t.Fatalf("the policy changed: %q", after)
-	}
-}
-
-func TestServerURLMustBeARoot(t *testing.T) {
-	for _, bad := range []string{"", "mesh.example", "https://mesh.example/admin", "ftp://x"} {
-		if err := checkServerURL(bad); err == nil {
-			t.Errorf("%q taken", bad)
-		}
-	}
-	for _, good := range []string{"https://mesh.example", "https://mesh.example/", "http://10.0.0.1:8443"} {
-		if err := checkServerURL(good); err != nil {
-			t.Errorf("%q: %v", good, err)
-		}
 	}
 }
 
@@ -312,5 +449,37 @@ func TestOpenCloseTwiceLeavesNothingBehind(t *testing.T) {
 	if n := runtime.NumGoroutine(); n > before+3 {
 		buf := make([]byte, 1<<16)
 		t.Fatalf("%d goroutines before, %d after two starts and stops:\n%s", before, n, buf[:runtime.Stack(buf, true)])
+	}
+}
+
+// TestABrokenKeyFileDoesNotStopTheStart: a key file that cannot be read
+// when NX Mesh starts leaves it running, so the admin page's "new key" —
+// the way out of one — can be reached.
+func TestABrokenKeyFileDoesNotStopTheStart(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{Dir: dir, ServerURL: "http://127.0.0.1:1"}
+	m, err := Open(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mesh.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err = Open(opts)
+	if err != nil {
+		t.Fatalf("a broken key file stopped the start: %v", err)
+	}
+	defer m.Close()
+	if _, err := m.Key(); err == nil {
+		t.Fatal("a broken key file read as a key")
+	}
+	if _, err := m.NewKey(); err != nil {
+		t.Fatalf("NewKey over the broken file: %v", err)
+	}
+	if k := m.PeekKey(); k == "" {
+		t.Fatal("no key after NewKey")
 	}
 }

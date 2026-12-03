@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -85,14 +84,8 @@ type Headscale struct {
 	done chan struct{}
 }
 
-var profilingEnabled = envknob.Bool("HEADSCALE_DEBUG_PROFILING_ENABLED")
-
 func NewHeadscale(cfg *types.Config) (*Headscale, error) {
 	var err error
-
-	if profilingEnabled {
-		runtime.SetBlockProfileRate(1)
-	}
 
 	noisePrivateKey, err := readOrCreatePrivateKey(cfg.NoisePrivateKeyPath)
 	if err != nil {
@@ -289,9 +282,10 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 // Handler serves the Tailscale control protocol: /key, the /ts2021 Noise
-// upgrade the nodes register and poll through, /health, and the pages a
-// client may open while it registers. Nothing of Headscale's API, its
-// Swagger UI, DERP or the platform configuration pages is served.
+// upgrade the nodes register and poll through, and the pages a client may
+// open while it registers. Nothing of Headscale's API, its Swagger UI, its
+// /health, DERP or the platform configuration pages is served: NX Mesh's
+// health is the addon's own.
 func (h *Headscale) Handler() http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
@@ -311,7 +305,6 @@ func (h *Headscale) Handler() http.Handler {
 	r.Post(ts2021UpgradePath, h.NoiseUpgradeHandler)
 
 	r.Get("/robots.txt", h.RobotsHandler)
-	r.Get("/health", h.HealthHandler)
 	r.Get("/key", h.KeyHandler)
 	r.Get("/register/{auth_id}", h.authProvider.RegisterHandler)
 	r.Get("/auth/{auth_id}", h.authProvider.AuthHandler)

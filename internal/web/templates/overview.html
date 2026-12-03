@@ -19,13 +19,16 @@
 {{else if .Status.EndpointID}}<p>{{tf $l "endpoint.tag" .Status.Tag (printf "%d" .Status.EndpointID)}}</p>
 {{else}}<p class="mute">{{t $l "endpoint.none"}}</p>{{end}}
 <p class="mute">{{tf $l "sync.last" (when $l .Status.LastSync)}}</p>
-{{if .Status.LastError}}<p class="warn">{{tf $l "sync.error" .Status.LastError}}</p>{{end}}
+{{if .Status.Refused}}<p class="warn">{{t $l "sync.refused"}}</p>{{else if .Status.LastError}}<p class="warn">{{tf $l "sync.error" .Status.LastError}}</p>{{end}}
 <form method="post" action="{{$b}}/sync"><button type="submit">{{t $l "sync"}}</button></form>
+<h2>{{t $l "panel.forget"}}</h2>
+<p class="mute">{{t $l "panel.forget.help"}}</p>
+<form method="post" action="{{$b}}/panel/forget" data-q="{{t $l "panel.forget.confirm"}}"><input type="hidden" name="confirm" value=""><button class="danger" type="submit">{{t $l "panel.forget"}}</button></form>
 {{end}}
 </div>
 <div class="card">
 <h2>{{t $l "key"}}</h2>
-<p class="mute">{{tf $l "key.help" "tag:nx-node"}}</p>
+<p class="mute">{{tf $l "key.help" .Tag}}</p>
 <details><summary>{{t $l "key.show"}}</summary><p><code>{{.Key}}</code></p></details>
 <form method="post" action="{{$b}}/key/new">
 <p class="warn">{{t $l "key.new.warn"}}</p>

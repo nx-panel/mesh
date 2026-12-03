@@ -10,7 +10,7 @@
 <td class="mono">{{join .Endpoints " "}}{{if not .Public}}<br><span class="warn">{{t $l "devices.private"}}</span>{{end}}</td>
 <td>{{if .Online}}<span class="pill on">{{t $l "devices.online"}}</span>{{else}}<span class="pill">{{t $l "devices.offline"}}</span>{{end}}</td>
 <td>{{when $l .LastSeen}}</td>
-<td><form method="post" action="{{$b}}/devices/{{.ID}}/delete" onsubmit="return confirm(this.dataset.q)" data-q="{{t $l "devices.delete.confirm"}}"><button class="danger" type="submit">{{t $l "devices.delete"}}</button></form></td>
+<td><form method="post" action="{{$b}}/devices/{{.ID}}/delete" data-q="{{t $l "devices.delete.confirm"}}"><input type="hidden" name="confirm" value=""><button class="danger" type="submit">{{t $l "devices.delete"}}</button></form></td>
 </tr>{{end}}</tbody>
 </table></div>
 {{else}}<p class="mute">{{t $l "devices.none"}}</p>{{end}}

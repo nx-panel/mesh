@@ -7,6 +7,16 @@ services:
     container_name: nx-mesh
     restart: unless-stopped
     stop_grace_period: 20s
+    # What the script install's systemd unit takes away, taken away here:
+    # no new privileges, no capability (the port below 1024 comes from the
+    # sysctl), and nothing written outside /data and a scratch /tmp.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
     env_file: .env
     environment:
       # The install's listen address is where the ports are published

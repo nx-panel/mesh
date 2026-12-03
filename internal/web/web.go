@@ -5,7 +5,10 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -32,7 +35,24 @@ import (
 const (
 	sessionCookie = "nx_mesh_session"
 	langCookie    = "nx_mesh_lang"
+	// flashCookie carries an error's text to the page a POST sends the
+	// admin back to: signed with a key of this process, so a link, or a
+	// cookie a neighbouring site planted, makes up no message.
+	flashCookie = "nx_mesh_flash"
 )
+
+// confirmJS asks before a form marked data-q is sent: a file of its own,
+// so the pages run no inline script.
+// The answer goes in the form's confirm field, which the server checks:
+// with no script, the action is refused rather than done unasked.
+const confirmJS = `document.addEventListener("submit", function (e) {
+  var q = e.target.getAttribute("data-q");
+  if (!q) return;
+  if (!window.confirm(q)) { e.preventDefault(); return; }
+  var f = e.target.querySelector("input[name=confirm]");
+  if (f) f.value = "yes";
+});
+`
 
 //go:embed templates/*.html
 var templateFS embed.FS
@@ -46,16 +66,25 @@ type Server struct {
 	Cfg     config.Config
 	Version string
 
-	logins  *auth.Limiter
-	tls     *kitweb.TLS
-	proxies kitweb.Proxies
-	pages   map[string]*template.Template
-	once    sync.Once
+	logins *auth.Limiter
+	// passwords limits guesses of the current password on the account
+	// page, per admin: a stolen session must not get unbounded tries.
+	passwords *auth.Limiter
+	flashKey  []byte
+	tls       *kitweb.TLS
+	proxies   kitweb.Proxies
+	pages     map[string]*template.Template
+	once      sync.Once
+
+	handler     http.Handler
+	handlerOnce sync.Once
 }
 
 func (s *Server) init() {
 	s.once.Do(func() {
 		s.logins = auth.NewLimiter(5, 10*time.Minute)
+		s.passwords = auth.NewLimiter(5, 10*time.Minute)
+		s.flashKey = []byte(auth.RandomToken())
 		proxies, err := kitweb.ParseProxies(s.Cfg.TrustedProxies)
 		if err != nil {
 			log.Printf("%v; left out", err)
@@ -76,32 +105,31 @@ func (s *Server) init() {
 	})
 }
 
-// TrustedProxies is the list Headscale reads a client's address behind.
-func TrustedProxies(list string) []netip.Prefix {
-	var out []netip.Prefix
-	for _, part := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' }) {
-		if p, err := netip.ParsePrefix(part); err == nil {
-			out = append(out, p)
-		} else if a, err := netip.ParseAddr(part); err == nil {
-			out = append(out, netip.PrefixFrom(a, a.BitLen()))
-		}
-	}
-	return out
-}
-
-// Handler is every route.
+// Handler is every route, built once.
 func (s *Server) Handler() http.Handler {
 	s.init()
+	s.handlerOnce.Do(func() { s.handler = s.routes() })
+	return s.handler
+}
+
+// routes is the admin and the control protocol. A new first path segment
+// here goes in config.AdminRoots too, or a base path of that name loops.
+func (s *Server) routes() http.Handler {
 	admin := http.NewServeMux()
 	s.Addon.Mount(admin)
 	admin.HandleFunc("GET /login", s.loginPage)
 	admin.HandleFunc("POST /login", s.login)
 	admin.HandleFunc("POST /logout", s.logout)
 	admin.HandleFunc("GET /lang/{code}", s.setLang)
+	admin.HandleFunc("GET /confirm.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		_, _ = w.Write([]byte(confirmJS))
+	})
 	admin.HandleFunc("GET /{$}", s.signedIn(s.overview))
 	admin.HandleFunc("POST /key/new", s.signedIn(s.newKey))
 	admin.HandleFunc("POST /sync", s.signedIn(s.syncNow))
 	admin.HandleFunc("POST /endpoint/recreate", s.signedIn(s.recreate))
+	admin.HandleFunc("POST /panel/forget", s.signedIn(s.forgetPanel))
 	admin.HandleFunc("GET /devices", s.signedIn(s.devices))
 	admin.HandleFunc("POST /devices/{id}/delete", s.signedIn(s.deleteDevice))
 	admin.HandleFunc("GET /policy", s.signedIn(s.policy))
@@ -111,7 +139,9 @@ func (s *Server) Handler() http.Handler {
 	admin.HandleFunc("POST /account/password", s.signedIn(s.changePassword))
 
 	// Headscale answers the paths a Tailscale client asks for at the root,
-	// outside the admin's base path; everything else is the admin's.
+	// outside the admin's base path; everything else is the admin's. The
+	// trusted proxies are applied here, once, before either: Headscale is
+	// given none of its own, and reads the address this has put back.
 	root := http.NewServeMux()
 	control := s.Mesh.Handler()
 	for _, p := range config.PublicPaths {
@@ -150,7 +180,7 @@ func securityHeaders(h http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		w.Header().Set("Cache-Control", "no-store")
 		h.ServeHTTP(w, r)
 	})
@@ -183,6 +213,11 @@ func (s *Server) lang(r *http.Request) string {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, page, admin string, data any) {
+	s.renderErr(w, r, http.StatusOK, page, admin, data, "")
+}
+
+// renderErr is render with a status and an error to show above the page.
+func (s *Server) renderErr(w http.ResponseWriter, r *http.Request, status int, page, admin string, data any, errText string) {
 	lang := s.lang(r)
 	v := view{
 		Lang: lang, Dir: "ltr", Base: kitweb.BaseOf(r.Context()), Page: page, Version: s.Version,
@@ -191,29 +226,42 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, page, admin stri
 	if rtl(lang) {
 		v.Dir = "rtl"
 	}
-	if k := r.URL.Query().Get("ok"); k != "" {
-		v.Flash = word(lang, "ok."+k)
+	// A link names a message by its key; one it makes up shows nothing.
+	if text, ok := known(lang, "ok."+r.URL.Query().Get("ok")); ok {
+		v.Flash = text
 	}
-	if k := r.URL.Query().Get("err"); k != "" {
-		v.FlashErr = word(lang, "err."+k)
+	if text, ok := known(lang, "err."+r.URL.Query().Get("err")); ok {
+		v.FlashErr = text
 	}
-	if msg := r.URL.Query().Get("msg"); msg != "" && v.FlashErr == "" {
-		v.FlashErr = msg
+	if c, err := r.Cookie(flashCookie); err == nil {
+		http.SetCookie(w, s.cookie(r, flashCookie, "", -1))
+		if msg, ok := s.openFlash(c.Value); ok && v.FlashErr == "" {
+			v.FlashErr = msg
+		}
+	}
+	if errText != "" {
+		v.Flash, v.FlashErr = "", errText
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	if err := s.pages[page].Execute(w, v); err != nil {
 		log.Printf("web: %s: %v", page, err)
 	}
 }
 
 func word(lang, key string) string {
-	if w, ok := words[lang][key]; ok {
-		return w
-	}
-	if w, ok := words["en"][key]; ok {
+	if w, ok := known(lang, key); ok {
 		return w
 	}
 	return key
+}
+
+func known(lang, key string) (string, bool) {
+	if w, ok := words[lang][key]; ok {
+		return w, true
+	}
+	w, ok := words["en"][key]
+	return w, ok
 }
 
 var funcs = template.FuncMap{
@@ -230,13 +278,65 @@ var funcs = template.FuncMap{
 	"join": strings.Join,
 }
 
-// redirect goes back to an admin page with a flash.
+// redirect goes back to an admin page with a flash named by its key.
 func redirect(w http.ResponseWriter, r *http.Request, path, kind, key string) {
 	target := path
 	if kind != "" {
 		target += "?" + kind + "=" + url.QueryEscape(key)
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// failed goes back to an admin page showing err's text, carried in a
+// cookie rather than the link, so the text stays out of the address bar,
+// the history and a proxy's log, and no link can make up a message.
+func (s *Server) failed(w http.ResponseWriter, r *http.Request, path string, err error) {
+	s.failedText(w, r, path, errText(s.lang(r), err))
+}
+
+// errText is an error as the admin reads it: NX Mesh's own, in the admin's
+// language; any other — Headscale's, the panel's — as it came.
+func errText(lang string, err error) string {
+	switch {
+	case errors.Is(err, panelsync.ErrRefused):
+		return word(lang, "sync.refused")
+	case errors.Is(err, panelsync.ErrNotRegistered):
+		return word(lang, "err.notregistered")
+	case errors.Is(err, mesh.ErrEmptyPolicy):
+		return word(lang, "err.emptypolicy")
+	}
+	return err.Error()
+}
+
+func (s *Server) failedText(w http.ResponseWriter, r *http.Request, path, msg string) {
+	msg = panelsync.Truncate(msg, 1000)
+	http.SetCookie(w, s.cookie(r, flashCookie, s.sealFlash(msg), 60))
+	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+
+// sealFlash and openFlash sign the flash cookie's text with flashKey.
+func (s *Server) sealFlash(msg string) string {
+	mac := hmac.New(sha256.New, s.flashKey)
+	mac.Write([]byte(msg))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)) + "." + base64.RawURLEncoding.EncodeToString([]byte(msg))
+}
+
+func (s *Server) openFlash(v string) (string, bool) {
+	sig, body, ok := strings.Cut(v, ".")
+	if !ok {
+		return "", false
+	}
+	got, err1 := base64.RawURLEncoding.DecodeString(sig)
+	msg, err2 := base64.RawURLEncoding.DecodeString(body)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	mac := hmac.New(sha256.New, s.flashKey)
+	mac.Write(msg)
+	if !hmac.Equal(got, mac.Sum(nil)) {
+		return "", false
+	}
+	return string(msg), true
 }
 
 // signedIn admits a request with a live session and sends the rest to the
@@ -248,6 +348,10 @@ func (s *Server) signedIn(next func(http.ResponseWriter, *http.Request, store.Ad
 			tok = c.Value
 		}
 		a, err := store.AdminOf(s.DB, tok)
+		if err != nil && !errors.Is(err, store.ErrSignedOut) {
+			serverError(w, err)
+			return
+		}
 		if err != nil {
 			if r.Method != http.MethodGet {
 				http.Error(w, "not signed in", http.StatusUnauthorized)
@@ -291,8 +395,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	failed := true
 	defer func() { done(failed) }()
 	_ = r.ParseForm()
-	var a store.Admin
-	found := s.DB.Where("username = ?", strings.TrimSpace(r.PostFormValue("username"))).First(&a).Error == nil
+	a, found, err := store.AdminByName(s.DB, strings.TrimSpace(r.PostFormValue("username")))
+	if err != nil {
+		serverError(w, err)
+		return
+	}
 	hash := a.PasswordHash
 	if !found {
 		hash = dummyHash()
@@ -322,9 +429,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) setLang(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 	if _, ok := words[code]; ok {
-		c := s.cookie(r, langCookie, code, 365*24*3600)
-		c.HttpOnly = false
-		http.SetCookie(w, c)
+		http.SetCookie(w, s.cookie(r, langCookie, code, 365*24*3600))
 	}
 	back := "/"
 	if ref, err := url.Parse(r.Referer()); err == nil && ref.Host == r.Host && ref.Path != "" {
@@ -344,26 +449,19 @@ type overviewData struct {
 	PanelURL   string
 	Status     panelsync.Status
 	Key        string
-	Devices    int
+	Tag        string
 }
 
 func (s *Server) overview(w http.ResponseWriter, r *http.Request, a store.Admin) {
-	d := overviewData{ControlURL: s.Cfg.PublicURL, Plain: strings.HasPrefix(s.Cfg.PublicURL, "http://"), ClaimCode: s.Addon.ClaimCode()}
+	d := overviewData{ControlURL: s.Cfg.PublicURL, Plain: strings.HasPrefix(s.Cfg.PublicURL, "http://"), ClaimCode: s.Addon.ClaimCode(), Tag: mesh.Tag}
 	if pub, _ := s.Cfg.STUN(); pub != "" {
 		d.STUN = strconv.Itoa(s.Cfg.STUNPort)
 	}
 	if c := s.Addon.Credentials(); c != nil {
 		d.PanelURL = c.Panel.URL
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	d.Status = s.Sync.Status(ctx)
-	key, err := s.Mesh.Key()
-	if err != nil {
-		log.Printf("web: the fleet key: %v", err)
-	}
-	d.Key = key
-	d.Devices = len(s.Mesh.Devices())
+	d.Status = s.Sync.Status()
+	d.Key = s.Mesh.PeekKey()
 	s.render(w, r, "overview", a.Username, d)
 }
 
@@ -374,13 +472,13 @@ func (s *Server) newKey(w http.ResponseWriter, r *http.Request, _ store.Admin) {
 		return
 	}
 	if _, err := s.Mesh.NewKey(); err != nil {
-		redirect(w, r, "/", "msg", err.Error())
+		s.failed(w, r, "/", err)
 		return
 	}
 	// The endpoint carries the key: correct it now rather than at the next
 	// sync.
 	if err := s.Sync.Once(r.Context()); err != nil && !errors.Is(err, panelsync.ErrNotRegistered) {
-		redirect(w, r, "/", "msg", err.Error())
+		s.failed(w, r, "/", err)
 		return
 	}
 	redirect(w, r, "/", "ok", "key")
@@ -388,7 +486,7 @@ func (s *Server) newKey(w http.ResponseWriter, r *http.Request, _ store.Admin) {
 
 func (s *Server) syncNow(w http.ResponseWriter, r *http.Request, _ store.Admin) {
 	if err := s.Sync.Once(r.Context()); err != nil {
-		redirect(w, r, "/", "msg", err.Error())
+		s.failed(w, r, "/", err)
 		return
 	}
 	redirect(w, r, "/", "ok", "synced")
@@ -396,7 +494,7 @@ func (s *Server) syncNow(w http.ResponseWriter, r *http.Request, _ store.Admin) 
 
 func (s *Server) recreate(w http.ResponseWriter, r *http.Request, _ store.Admin) {
 	if err := s.Sync.Recreate(r.Context()); err != nil {
-		redirect(w, r, "/", "msg", err.Error())
+		s.failed(w, r, "/", err)
 		return
 	}
 	redirect(w, r, "/", "ok", "synced")
@@ -442,8 +540,13 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, _ store.Ad
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
+	_ = r.ParseForm()
+	if r.PostFormValue("confirm") != "yes" {
+		redirect(w, r, "/devices", "err", "ask")
+		return
+	}
 	if err := s.Mesh.DeleteDevice(id); err != nil {
-		redirect(w, r, "/devices", "msg", err.Error())
+		s.failed(w, r, "/devices", err)
 		return
 	}
 	redirect(w, r, "/devices", "ok", "deleted")
@@ -458,22 +561,30 @@ func (s *Server) policy(w http.ResponseWriter, r *http.Request, a store.Admin) {
 	s.render(w, r, "policy", a.Username, p)
 }
 
-func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request, _ store.Admin) {
+func (s *Server) savePolicy(w http.ResponseWriter, r *http.Request, a store.Admin) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	if err := s.Mesh.SetPolicy(r.PostFormValue("policy")); err != nil {
-		redirect(w, r, "/policy", "msg", err.Error())
+	text := r.PostFormValue("policy")
+	if err := s.Mesh.SetPolicy(text); err != nil {
+		// The page again with the admin's text in it, to mend rather than
+		// type again.
+		s.renderErr(w, r, http.StatusUnprocessableEntity, "policy", a.Username, text, errText(s.lang(r), err))
 		return
 	}
 	redirect(w, r, "/policy", "ok", "saved")
 }
 
 func (s *Server) defaultPolicy(w http.ResponseWriter, r *http.Request, _ store.Admin) {
+	_ = r.ParseForm()
+	if r.PostFormValue("confirm") != "yes" {
+		redirect(w, r, "/policy", "err", "ask")
+		return
+	}
 	if err := s.Mesh.SetPolicy(mesh.DefaultPolicy); err != nil {
-		redirect(w, r, "/policy", "msg", err.Error())
+		s.failed(w, r, "/policy", err)
 		return
 	}
 	redirect(w, r, "/policy", "ok", "saved")
@@ -484,24 +595,52 @@ func (s *Server) account(w http.ResponseWriter, r *http.Request, a store.Admin) 
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, a store.Admin) {
+	done, ok := s.passwords.Try(strconv.FormatUint(uint64(a.ID), 10))
+	if !ok {
+		redirect(w, r, "/account", "err", "locked")
+		return
+	}
+	failed := true
+	defer func() { done(failed) }()
 	_ = r.ParseForm()
 	if !auth.CheckPassword(a.PasswordHash, r.PostFormValue("current")) {
 		redirect(w, r, "/account", "err", "password")
 		return
 	}
-	hash, err := auth.HashPassword(r.PostFormValue("new"))
-	if err != nil {
-		redirect(w, r, "/account", "msg", err.Error())
-		return
+	failed = false
+	keep := ""
+	if c, _ := r.Cookie(sessionCookie); c != nil {
+		keep = c.Value
 	}
-	if err := s.DB.Model(&a).Update("password_hash", hash).Error; err != nil {
+	if err := store.ChangePassword(s.DB, a.ID, r.PostFormValue("new"), keep); err != nil {
+		switch {
+		case errors.Is(err, auth.ErrShortPassword):
+			redirect(w, r, "/account", "err", "short")
+			return
+		case errors.Is(err, auth.ErrLongPassword):
+			redirect(w, r, "/account", "err", "long")
+			return
+		}
 		serverError(w, err)
 		return
 	}
-	if c, _ := r.Cookie(sessionCookie); c != nil {
-		_ = store.EndOtherSessions(s.DB, a.ID, c.Value)
-	}
 	redirect(w, r, "/account", "ok", "password")
+}
+
+// forgetPanel drops the registration and the endpoint id: the way out when
+// the panel removed NX Mesh while it could not be told, which leaves a
+// token the panel refuses. NX Mesh shows a claim code again.
+func (s *Server) forgetPanel(w http.ResponseWriter, r *http.Request, _ store.Admin) {
+	_ = r.ParseForm()
+	if r.PostFormValue("confirm") != "yes" {
+		redirect(w, r, "/", "err", "ask")
+		return
+	}
+	if err := s.Sync.ForgetPanel(); err != nil {
+		s.failed(w, r, "/", err)
+		return
+	}
+	redirect(w, r, "/", "ok", "forgotten")
 }
 
 // serverError answers 500 without the error's text; the log has it.

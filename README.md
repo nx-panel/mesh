@@ -19,10 +19,13 @@ the tailscale endpoint as its detour.
   the fleet's key, keeps those two fields current, and leaves the rest of
   the endpoint to you. Add it to the templates whose nodes should join.
   A node you delete in the panel is removed from the tailnet once it has
-  been offline for ten minutes.
+  been offline for ten minutes, and so is a node's older device once the
+  node has a newer one. NX Mesh needs panel 0.2.2 or later, which names
+  each node's device after the node.
 - **The fleet key** is reusable, tagged `tag:nx-node`, and never expires or
   changes on its own. A new key makes every node a new device with a new
-  tailnet address, so it is a button you press, with a warning.
+  tailnet address, so it is a button you press, with a warning. The old
+  key is expired at once.
 - **The policy** is Headscale's (HuJSON), edited in the admin. The default
   lets `tag:nx-node` reach `tag:nx-node` on every port and nothing else.
 
@@ -45,12 +48,12 @@ sh install.sh --method docker \
 | Option | What it is |
 | --- | --- |
 | `public_url` | The address the nodes reach NX Mesh at — scheme, host and port, no path. It is the endpoint's control URL. |
-| `https` | `panel` (a panel certificate, any port), `acme`, `acme-http`, `off` (plain HTTP, for your own proxy). A self-signed certificate is refused by the nodes' Tailscale. |
+| `https` | `panel` (a panel certificate, any port), `acme`, `acme-http`, `off` (plain HTTP, for your own proxy). A self-signed certificate is refused by the nodes' Tailscale. The panel's install form proposes `panel`; by hand, leaving it out is `off`. |
 | `port` | TCP, 8098 by default. |
 | `stun_port` | UDP, 3478 by default; `0` turns STUN off. |
 | `base_path` | The admin's path; at the root only the paths a Tailscale client asks for answer. |
-| `admin_username`, `admin_password` | The first admin. `mesh admin reset-password -user U -pass P` is the way back in. |
-| `trusted_proxies`, `listen` | For a reverse proxy in front of NX Mesh. |
+| `admin_username`, `admin_password` | The first admin, made at the first start; an install over the data an earlier one kept gives its admin this password. It is not used after that, and may be deleted from the install's `.env`. `mesh admin reset-password` is the way back in: it asks for the password and resets the only admin, or the one `-user` names. In docker, `docker exec -it nx-mesh mesh admin reset-password`; installed by script, `cd /opt/nx-addons/mesh && sudo -u nx-mesh bin/mesh admin reset-password -data data`. |
+| `trusted_proxies`, `listen` | For a reverse proxy in front of NX Mesh. `listen` binds the TCP port only: STUN answers on every interface, since a proxy carries no UDP. |
 
 Open the ports to the nodes: the TCP port, and the STUN port over UDP.
 

@@ -153,10 +153,10 @@
       },
       {
         "help": {
-          "en": "Empty: every interface. 127.0.0.1 only for a reverse proxy on this server: nothing then reaches NX Mesh around it, and the panel must reach NX Mesh through the proxy or on this server.",
-          "fa": "خالی: همهٔ کارت‌ها. 127.0.0.1 فقط برای پراکسی معکوس روی همین سرور؛ پنل هم باید از همان پراکسی یا همین سرور برسد.",
-          "ru": "Пусто: все интерфейсы. 127.0.0.1 — только для обратного прокси на этом сервере; панель тогда ходит через него.",
-          "zh": "留空：所有网卡。127.0.0.1 仅用于本机反向代理；面板也须经该代理或本机访问。"
+          "en": "Empty: every interface. 127.0.0.1 only for a reverse proxy on this server: the TCP port is then reached only through it, and the panel must reach NX Mesh through the proxy or on this server. STUN (UDP) answers on every interface whatever this says.",
+          "fa": "خالی: همهٔ کارت‌ها. 127.0.0.1 فقط برای پراکسی معکوس روی همین سرور؛ پورت TCP فقط از راه آن، و پنل هم از همان پراکسی یا همین سرور. STUN (UDP) در هر حال روی همهٔ کارت‌ها.",
+          "ru": "Пусто: все интерфейсы. 127.0.0.1 — только для обратного прокси на этом сервере; порт TCP тогда доступен через него, панель тоже. STUN (UDP) — всегда на всех.",
+          "zh": "留空：所有网卡。127.0.0.1 仅用于本机反向代理；TCP 端口只经该代理访问，面板也须经它或本机访问。STUN（UDP）始终在所有网卡应答。"
         },
         "key": "listen",
         "label": {
@@ -191,6 +191,6 @@
   "health": "/health",
   "ui": "/",
   "requires": {
-    "panel": ">=0.2.1"
+    "panel": ">=0.2.2"
   }
 }

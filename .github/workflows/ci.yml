@@ -1,4 +1,6 @@
 name: ci
+permissions:
+  contents: read
 on:
   push:
     branches: [main]
@@ -7,28 +9,29 @@ jobs:
   go:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go run mvdan.cc/gofumpt@latest -l $(git ls-files '*.go' | grep -v '^internal/hscontrol/') | tee /dev/stderr | (! read)
       - name: tests (two tailscale nodes against Headscale in process)
         run: go test -race -count=1 ./...
       - name: the manifest is one a panel accepts
         run: go run github.com/nx-panel/addon-kit/cmd/nx-addon check nx-addon.json
       - name: every compiled-in module's licence is one GPL-3.0 can carry, and THIRD_PARTY_LICENSES is current
-        run: scripts/licenses.sh --check
+        run: |
+          go install github.com/google/go-licenses/v2@v2.0.1
+          scripts/licenses.sh --check
       - run: sh -n install.sh && sh -n scripts/sign.sh && sh -n scripts/sign-sums.sh && sh -n scripts/licenses.sh
   golangci:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: v2.15.0

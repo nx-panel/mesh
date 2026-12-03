@@ -5,27 +5,32 @@
 // else is started.
 //
 //	mesh                                     serve (the default)
-//	mesh admin reset-password -user U -pass P
+//	mesh admin reset-password [-user U] [-data DIR]   (password on stdin)
 //	mesh version
 //
 // Configuration comes from the environment, the way the install passes it
 // (internal/config): NX_OPT_PORT, NX_OPT_PUBLIC_URL, NX_OPT_HTTPS,
 // NX_OPT_STUN_PORT, NX_OPT_BASE_PATH, NX_OPT_ADMIN_USERNAME,
 // NX_OPT_ADMIN_PASSWORD, NX_OPT_TRUSTED_PROXIES, NX_OPT_LISTEN,
-// NX_CLAIM_CODE, NX_DATA_DIR, NX_MANIFEST_FILE.
+// NX_CLAIM_CODE, NX_DATA_DIR, NX_MANIFEST_FILE, NX_MESH_LOG_LEVEL
+// (Headscale's), NX_HTTP_LISTEN (acme-http's port 80), NX_ACME_DIRECTORY
+// and NX_ACME_INSECURE (a test CA).
 package main
 
 import (
+	"bufio"
 	"context"
 	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -33,6 +38,8 @@ import (
 	"github.com/nx-panel/addon-kit/addon"
 	"github.com/nx-panel/addon-kit/manifest"
 	"github.com/nx-panel/addon-kit/panel"
+	"golang.org/x/term"
+	"gorm.io/gorm"
 
 	"github.com/nx-panel/mesh/internal/config"
 	"github.com/nx-panel/mesh/internal/mesh"
@@ -85,11 +92,14 @@ func run() error {
 		return err
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return err
+		return fmt.Errorf("the data directory: %w", err)
 	}
 	gdb, err := store.Open(filepath.Join(cfg.DataDir, "mesh.db"))
 	if err != nil {
-		return err
+		return fmt.Errorf("the admin's database: %w", err)
+	}
+	if sqlDB, err := gdb.DB(); err == nil {
+		defer sqlDB.Close()
 	}
 	raw := builtinManifest
 	if cfg.ManifestFile != "" {
@@ -99,12 +109,11 @@ func run() error {
 	}
 	stunPublic, stunListen := cfg.STUN()
 	m, err := mesh.Open(mesh.Options{
-		Dir:            filepath.Join(cfg.DataDir, "headscale"),
-		ServerURL:      cfg.PublicURL,
-		STUN:           stunPublic,
-		STUNListen:     stunListen,
-		TrustedProxies: web.TrustedProxies(cfg.TrustedProxies),
-		LogLevel:       cfg.LogLevel,
+		Dir:        filepath.Join(cfg.DataDir, "headscale"),
+		ServerURL:  cfg.PublicURL,
+		STUN:       stunPublic,
+		STUNListen: stunListen,
+		LogLevel:   cfg.LogLevel,
 	})
 	if err != nil {
 		return err
@@ -112,39 +121,42 @@ func run() error {
 	defer m.Close()
 	a, err := addon.New(addon.Config{Manifest: raw, DataDir: cfg.DataDir}.FromEnv())
 	if err != nil {
+		return fmt.Errorf("the addon: %w", err)
+	}
+	if err := firstAdmin(gdb, a, cfg); err != nil {
 		return err
 	}
-	if made, err := store.EnsureFirst(gdb, cfg.AdminUsername, cfg.AdminPassword); err != nil {
-		return fmt.Errorf("the first admin: %w", err)
-	} else if made {
-		log.Printf("made the first admin, %q, from the install's answers", cfg.AdminUsername)
+	ps := &panelsync.Sync{
+		DB: gdb, Mesh: m, ControlURL: cfg.PublicURL,
+		Panel: func() panelsync.Panel {
+			c := a.Credentials()
+			if c == nil || c.Token == "" {
+				return nil
+			}
+			return &panel.Client{Base: c.Panel.URL, Token: c.Token}
+		},
+		PanelID: func() string {
+			if c := a.Credentials(); c != nil {
+				return c.Panel.ID
+			}
+			return ""
+		},
+		ForgetCredentials: a.Forget,
 	}
-	ps := &panelsync.Sync{DB: gdb, Mesh: m, ControlURL: cfg.PublicURL, Panel: func() panelsync.Panel {
-		c := a.Credentials()
-		if c == nil || c.Token == "" {
-			return nil
-		}
-		return &panel.Client{Base: c.Panel.URL, Token: c.Token}
-	}}
 	bg, stopBg := context.WithCancel(context.Background())
 	defer stopBg()
-	a.OnEvent(func(e addon.Event) {
+	a.OnEventErr(func(e addon.Event) error {
 		// The panel says goodbye before it deletes the token: forget the
-		// credentials so NX Mesh can be registered again.
-		if e.Event == "panel.addon_removed" {
-			if err := a.Forget(); err != nil {
-				log.Printf("forget: %v", err)
-			}
+		// credentials so NX Mesh can be registered again, and the endpoint,
+		// which is a row of that panel's pool. An error has the panel
+		// deliver the event again.
+		if e.Event != "panel.addon_removed" {
+			return nil
 		}
+		return ps.ForgetPanel()
 	})
 	// Registered: make the endpoint at once rather than at the next tick.
-	a.OnSetup(func(addon.Credentials) {
-		go func() {
-			if err := ps.Once(bg); err != nil {
-				log.Printf("panel: %v", err)
-			}
-		}()
-	})
+	a.OnSetup(func(addon.Credentials) { ps.Kick() })
 	var work sync.WaitGroup
 	work.Go(func() { ps.Run(bg, syncEvery) })
 	work.Go(func() {
@@ -211,32 +223,118 @@ func run() error {
 	return nil
 }
 
+// firstAdmin makes the first admin from the install's answers. A new
+// install over the data an earlier one kept (another claim code) gives the
+// install's password to its admin instead — it would otherwise go unused
+// beside the earlier admin — and drops the earlier registration's
+// endpoint id, which the kit has dropped the registration of.
+func firstAdmin(gdb *gorm.DB, a *addon.Addon, cfg config.Config) error {
+	if a.NewInstall() {
+		if cfg.AdminPassword != "" {
+			// config.Load names "admin" when the install gave no name.
+			if err := store.ResetPassword(gdb, cfg.AdminUsername, cfg.AdminPassword); err != nil {
+				return fmt.Errorf("the admin of the new install: %w", err)
+			}
+			log.Printf("a new install over kept data: %q has the install's password", cfg.AdminUsername)
+		}
+		if err := panelsync.ForgetEndpoint(gdb); err != nil {
+			return fmt.Errorf("the new install: %w", err)
+		}
+		if err := a.NewInstallApplied(); err != nil {
+			return fmt.Errorf("the new install: %w", err)
+		}
+		return nil
+	}
+	made, err := store.EnsureFirst(gdb, cfg.AdminUsername, cfg.AdminPassword)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the first admin: %w", err)
+	case made:
+		log.Printf("made the first admin, %q, from the install's answers", cfg.AdminUsername)
+	default:
+		if names, err := store.AdminNames(gdb); err == nil && len(names) == 0 {
+			log.Printf("there is no admin and the install gave no admin_password: run `mesh admin reset-password` to make one")
+		}
+	}
+	return nil
+}
+
+// adminUsage is how the recovery command is run.
+const adminUsage = `usage: mesh admin reset-password [-user U] [-data DIR]
+The new password is read from standard input, never from the command line.
+-user may be left out when there is one admin, or none (then "admin" is made).
+  installed by script: cd /opt/nx-addons/mesh && sudo -u nx-mesh bin/mesh admin reset-password -data data
+  in docker:           docker exec -it nx-mesh mesh admin reset-password`
+
 // adminCmd is the recovery path: set an admin's password (making the
 // account if it is not there) and end its sessions.
 func adminCmd(args []string) error {
 	if len(args) == 0 || args[0] != "reset-password" {
-		return errors.New("usage: mesh admin reset-password -user U -pass P")
+		return errors.New(adminUsage)
 	}
 	fl := flag.NewFlagSet("reset-password", flag.ContinueOnError)
-	user := fl.String("user", "admin", "the admin's username")
-	pass := fl.String("pass", "", "the new password (at least 10 characters)")
+	user := fl.String("user", "", "the admin's username; left out, the only admin's")
+	dir := fl.String("data", os.Getenv("NX_DATA_DIR"), "NX Mesh's data directory (NX_DATA_DIR)")
 	if err := fl.Parse(args[1:]); err != nil {
 		return err
 	}
-	if *pass == "" {
-		return errors.New("-pass is required")
+	if *dir == "" {
+		return errors.New("name the data directory with -data or NX_DATA_DIR\n" + adminUsage)
 	}
-	dir := os.Getenv("NX_DATA_DIR")
-	if dir == "" {
-		dir = "data"
+	path := filepath.Join(*dir, "mesh.db")
+	// A wrong directory would otherwise get a database of its own, and the
+	// command would report success on a password nothing reads.
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("no NX Mesh database at %s: %w", path, err)
 	}
-	gdb, err := store.Open(filepath.Join(dir, "mesh.db"))
+	pass, err := readPassword()
 	if err != nil {
 		return err
 	}
-	if err := store.ResetPassword(gdb, *user, *pass); err != nil {
+	gdb, err := store.Open(path)
+	if err != nil {
+		return err
+	}
+	if *user == "" {
+		names, err := store.AdminNames(gdb)
+		if err != nil {
+			return err
+		}
+		switch len(names) {
+		case 0:
+			*user = "admin"
+		case 1:
+			*user = names[0]
+		default:
+			return fmt.Errorf("there are %d admins (%s): name one with -user", len(names), strings.Join(names, ", "))
+		}
+	}
+	if err := store.ResetPassword(gdb, *user, pass); err != nil {
 		return err
 	}
 	fmt.Printf("the password of %q is set and its sessions ended\n", *user)
 	return nil
+}
+
+// readPassword reads the new password from standard input: typed, without
+// echo, at a terminal, or the first line of a pipe.
+func readPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		fmt.Fprint(os.Stderr, "new password: ")
+		raw, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", err
+		}
+		return string(raw), nil
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if line = strings.TrimRight(line, "\r\n"); line == "" {
+		return "", errors.New("no password on standard input")
+	}
+	return line, nil
 }

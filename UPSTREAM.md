@@ -4,8 +4,8 @@ NX Mesh runs no program but its own. Headscale is compiled in: its packages
 are imported from the module `github.com/juanfont/headscale` (go.mod pins
 the version), and the one package whose entry point cannot run inside
 another program — `hscontrol` itself — is copied into
-`internal/hscontrol` and trimmed. This file is the record of that copy, the
-way the node's `core/UPSTREAM.md` records its copies of sing-box.
+`internal/hscontrol` and trimmed. This file is the record of that copy:
+what was taken, what was changed, and what to check again on a bump.
 
 ## The copy
 
@@ -34,18 +34,22 @@ started from outside the package either. The copy:
   request logger as upstream wrote them, except:
   - `NewHeadscale` makes no OIDC provider and no embedded DERP server;
   - `scheduledTasks` has no DERP map refresh (the map is fixed at start);
-  - the `DERPServer` field is gone;
+  - the `DERPServer` field is gone, and `stop` and `done` are added, for
+    `Start` and `Stop`;
+  - the `redirect` method is gone with the routes that used it;
 - replaces `Serve()` with `Start(derpMap)` and `Stop()`: the batcher, the
   DERP map **as given — an empty one included** (upstream refuses one with
   `errEmptyInitialDERPMap`), the ephemeral collector, the extra
   records manager and the scheduled tasks; no listener, no signal, no
   `log.Fatal`;
 - replaces `createRouter` / `HTTPHandler` with `Handler()`: `/ts2021`,
-  `/key`, `/health`, `/robots.txt`, `/register/{id}`, `/auth/{id}` and
-  `/machine/ping-response` — no `/api`, Swagger, `/version`, `/verify`,
-  DERP, Apple or Windows pages, favicon or blank root;
+  `/key`, `/robots.txt`, `/register/{id}`, `/auth/{id}` and
+  `/machine/ping-response` — no `/api`, Swagger, `/health` (NX Mesh's
+  health is the addon kit's), `/version`, `/verify`, DERP, Apple or
+  Windows pages, favicon or blank root;
 - drops `getTLSSettings`, the gRPC interceptors, the unix socket helper,
-  the test-only helpers and the ACME logger.
+  the test-only helpers, the ACME logger and the block-profiling knob
+  (there is no debug listener to read a profile from).
 
 ## The DERP map NX Mesh gives it
 

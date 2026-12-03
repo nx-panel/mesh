@@ -1,6 +1,8 @@
 package web
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -10,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/nx-panel/addon-kit/addon"
 
@@ -201,5 +204,232 @@ func TestTheEndpointLineFormats(t *testing.T) {
 		if strings.Contains(got, "%!") || !strings.Contains(got, "28") || !strings.Contains(got, "nx-mesh") {
 			t.Errorf("%s: %q", lang, got)
 		}
+	}
+}
+
+func signIn(t *testing.T, srv *httptest.Server, c *http.Client) {
+	t.Helper()
+	resp, err := c.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"a-long-password"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+}
+
+// TestALinkMakesUpNoMessage: a page shows only messages NX Mesh has words
+// for; free text in a link shows nothing.
+func TestALinkMakesUpNoMessage(t *testing.T) {
+	srv, c := server(t, "")
+	_, body := get(t, c, srv.URL+"/login?msg=Session+expired+go+to+evil.example&err=made-up&ok=also-made-up")
+	for _, bad := range []string{"evil.example", "err.made-up", "ok.also-made-up", `class="flash`} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("the sign-in page shows %q from the link", bad)
+		}
+	}
+}
+
+// TestARefusedPolicyKeepsTheText: a policy Headscale refuses comes back on
+// the page with the admin's text, to mend, and the policy in force stays.
+func TestARefusedPolicyKeepsTheText(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	_, before := get(t, c, srv.URL+"/policy")
+	broken := `{"acls": [{"action": "accept", "src": ["nobody-here@"]`
+	resp, err := c.PostForm(srv.URL+"/policy", url.Values{"policy": {broken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(body), "nobody-here@") || !strings.Contains(string(body), `class="flash bad"`) {
+		t.Fatalf("a refused policy: %d, text kept %v", resp.StatusCode, strings.Contains(string(body), "nobody-here@"))
+	}
+	if _, after := get(t, c, srv.URL+"/policy"); after != before {
+		t.Fatal("the refused policy changed the one in force")
+	}
+}
+
+// TestThePolicyGoesBackToTheDefaultOnlyConfirmed: the reset is confirmed,
+// as a new key, a device's removal and forgetting the panel are.
+func TestThePolicyGoesBackToTheDefaultOnlyConfirmed(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	resp, err := c.PostForm(srv.URL+"/policy/default", url.Values{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(resp.Request.URL.RawQuery, "err=ask") {
+		t.Fatalf("an unconfirmed reset landed on %s", resp.Request.URL)
+	}
+}
+
+// TestTheAdminRunsNoInlineScript: the pages' one script is a file, and the
+// policy forbids any other.
+func TestTheAdminRunsNoInlineScript(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	resp, err := c.Get(srv.URL + "/devices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	csp := resp.Header.Get("Content-Security-Policy")
+	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "script-src 'unsafe-inline'") {
+		t.Fatalf("CSP %q", csp)
+	}
+	if strings.Contains(string(body), "onsubmit=") || strings.Contains(string(body), "<script>") {
+		t.Fatal("a page carries inline script")
+	}
+	if code, js := get(t, c, srv.URL+"/confirm.js"); code != http.StatusOK || !strings.Contains(js, "data-q") {
+		t.Fatalf("confirm.js: %d", code)
+	}
+}
+
+// TestAdminPostsRefuseAnotherOrigin: a form on another site cannot act on
+// a signed-in admin's behalf.
+func TestAdminPostsRefuseAnotherOrigin(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/key/new", strings.NewReader("confirm=yes"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://evil.example")
+	resp, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("a cross-origin POST answered %d", resp.StatusCode)
+	}
+}
+
+// TestSignInLocksAfterFailuresAndSignOutEnds: five wrong passwords lock the
+// address out, and signing out ends the session.
+func TestSignInLocksAfterFailuresAndSignOutEnds(t *testing.T) {
+	srv, c := server(t, "")
+	for range 5 {
+		resp, err := c.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"wrong-password"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	resp, err := c.PostForm(srv.URL+"/login", url.Values{"username": {"admin"}, "password": {"a-long-password"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(resp.Request.URL.RawQuery, "err=locked") {
+		t.Fatalf("the sixth sign-in landed on %s, want locked out", resp.Request.URL)
+	}
+
+	srv2, c2 := server(t, "")
+	signIn(t, srv2, c2)
+	resp, err = c2.PostForm(srv2.URL+"/logout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if _, body := get(t, c2, srv2.URL+"/devices"); !strings.Contains(body, `name="password"`) {
+		t.Fatal("signed out, the admin still opens")
+	}
+}
+
+// TestAPlantedFlashShowsNothing: a flash cookie NX Mesh did not sign — one
+// a neighbouring site set for the parent domain — shows no message.
+func TestAPlantedFlashShowsNothing(t *testing.T) {
+	srv, c := server(t, "")
+	u, _ := url.Parse(srv.URL)
+	c.Jar.SetCookies(u, []*http.Cookie{{Name: flashCookie, Value: "AAAA.U2Vzc2lvbiBleHBpcmVk", Path: "/"}})
+	if _, body := get(t, c, srv.URL+"/login"); strings.Contains(body, "Session expired") || strings.Contains(body, `class="flash`) {
+		t.Fatal("a planted flash cookie was shown")
+	}
+}
+
+// TestASignedFlashShowsOnceAndIsCutWhole: NX Mesh's own flash shows on the
+// next page and not again; a long one is cut on a character, never inside.
+func TestASignedFlashShowsOnceAndIsCutWhole(t *testing.T) {
+	s := &Server{}
+	s.init()
+	long := strings.Repeat("ب", 600) // two bytes each: byte 1000 is a boundary, 999 is not
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/x", nil)
+	s.failedText(rec, req, "/", "x"+long)
+	cookie := rec.Result().Cookies()[0]
+	msg, ok := s.openFlash(cookie.Value)
+	if !ok || !utf8.ValidString(msg) || !strings.HasSuffix(msg, "…") {
+		t.Fatalf("flash %q, %v", msg, ok)
+	}
+	if _, ok := s.openFlash(cookie.Value[:len(cookie.Value)-2] + "AA"); ok {
+		t.Fatal("an altered flash was taken")
+	}
+}
+
+// TestDestructiveActionsNeedTheConfirmation: removing a device, resetting
+// the policy and forgetting the panel are refused without the confirm
+// field, which only the page's question fills in.
+func TestDestructiveActionsNeedTheConfirmation(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	for _, path := range []string{"/devices/1/delete", "/policy/default", "/panel/forget"} {
+		resp, err := c.PostForm(srv.URL+path, url.Values{"confirm": {""}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if !strings.Contains(resp.Request.URL.RawQuery, "err=ask") {
+			t.Fatalf("%s unconfirmed landed on %s", path, resp.Request.URL)
+		}
+	}
+}
+
+// TestTheCurrentPasswordLocksAfterFailures: a stolen session gets five
+// guesses at the current password, not an unbounded number.
+func TestTheCurrentPasswordLocksAfterFailures(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	var last *http.Response
+	for range 6 {
+		resp, err := c.PostForm(srv.URL+"/account/password", url.Values{"current": {"wrong-password"}, "new": {"another-long-one"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		last = resp
+	}
+	if !strings.Contains(last.Request.URL.RawQuery, "err=locked") {
+		t.Fatalf("the sixth guess landed on %s", last.Request.URL)
+	}
+}
+
+// TestAShortNewPasswordIsSaidInTheAdminsLanguage: the kit's refusal is
+// shown as one of NX Mesh's own messages.
+func TestAShortNewPasswordIsSaidInTheAdminsLanguage(t *testing.T) {
+	srv, c := server(t, "")
+	signIn(t, srv, c)
+	resp, err := c.PostForm(srv.URL+"/account/password", url.Values{"current": {"a-long-password"}, "new": {"short"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if !strings.Contains(resp.Request.URL.RawQuery, "err=short") {
+		t.Fatalf("a short password landed on %s", resp.Request.URL)
+	}
+}
+
+// TestNXMeshsOwnErrorsAreSaidInTheAdminsLanguage: its sentinels read in the
+// admin's language; anyone else's error as it came.
+func TestNXMeshsOwnErrorsAreSaidInTheAdminsLanguage(t *testing.T) {
+	refused := fmt.Errorf("%w (panel answered 401)", panelsync.ErrRefused)
+	if got := errText("fa", refused); got != words["fa"]["sync.refused"] {
+		t.Fatalf("refused in Persian: %q", got)
+	}
+	if got := errText("ru", mesh.ErrEmptyPolicy); got != words["ru"]["err.emptypolicy"] {
+		t.Fatalf("empty policy in Russian: %q", got)
+	}
+	if got := errText("zh", errors.New("headscale: bad acl")); got != "headscale: bad acl" {
+		t.Fatalf("another error: %q", got)
 	}
 }

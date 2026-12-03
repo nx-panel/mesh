@@ -1,0 +1,10 @@
+# The local stack's own state and secrets never enter the build context:
+# the .env holds the first admin's password and the claim code, data/ the
+# Noise key, the panel token and the databases.
+.env
+.env.*
+!.env.example
+data/
+signed.json
+*.key
+.git/

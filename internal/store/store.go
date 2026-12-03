@@ -5,6 +5,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,7 +23,6 @@ type Admin struct {
 	ID           uint   `gorm:"primaryKey"`
 	Username     string `gorm:"uniqueIndex;not null"`
 	PasswordHash string `gorm:"not null"`
-	LastLoginAt  int64  `gorm:"not null;default:0"`
 	CreatedAt    int64  `gorm:"autoCreateTime"`
 }
 
@@ -46,29 +46,46 @@ func Open(path string) (*gorm.DB, error) {
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	if err := gdb.AutoMigrate(&Admin{}, &Session{}, &Value{}); err != nil {
-		return nil, err
+		if sqlDB, derr := gdb.DB(); derr == nil {
+			_ = sqlDB.Close()
+		}
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return gdb, nil
 }
 
-// Get is a kept value, "" when there is none.
+// Get is a kept value, "" when there is none or it cannot be read: for
+// what is only shown. A value something is decided on is read with Lookup.
 func Get(gdb *gorm.DB, key string) string {
+	v, _ := Lookup(gdb, key)
+	return v
+}
+
+// Lookup is a kept value, "" when there is none, and an error when the
+// database cannot be read.
+func Lookup(gdb *gorm.DB, key string) (string, error) {
 	var v Value
-	if gdb.Where("key = ?", key).Limit(1).Find(&v).Error != nil {
-		return ""
+	if err := gdb.Where("key = ?", key).Limit(1).Find(&v).Error; err != nil {
+		return "", fmt.Errorf("reading %s: %w", key, err)
 	}
-	return v.Value
+	return v.Value, nil
 }
 
 // Set keeps a value; "" deletes it.
 func Set(gdb *gorm.DB, key, value string) error {
+	var err error
 	if value == "" {
-		return gdb.Where("key = ?", key).Delete(&Value{}).Error
+		err = gdb.Where("key = ?", key).Delete(&Value{}).Error
+	} else {
+		err = gdb.Save(&Value{Key: key, Value: value}).Error
 	}
-	return gdb.Save(&Value{Key: key, Value: value}).Error
+	if err != nil {
+		return fmt.Errorf("keeping %s: %w", key, err)
+	}
+	return nil
 }
 
 // EnsureFirst makes the first admin from the install's answers when there
@@ -77,7 +94,7 @@ func Set(gdb *gorm.DB, key, value string) error {
 func EnsureFirst(gdb *gorm.DB, username, password string) (bool, error) {
 	var n int64
 	if err := gdb.Model(&Admin{}).Count(&n).Error; err != nil {
-		return false, err
+		return false, fmt.Errorf("counting the admins: %w", err)
 	}
 	if n > 0 || password == "" {
 		return false, nil
@@ -90,7 +107,10 @@ func EnsureFirst(gdb *gorm.DB, username, password string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return true, gdb.Create(&Admin{Username: username, PasswordHash: hash}).Error
+	if err := gdb.Create(&Admin{Username: username, PasswordHash: hash}).Error; err != nil {
+		return false, fmt.Errorf("making the first admin: %w", err)
+	}
+	return true, nil
 }
 
 // ResetPassword sets an admin's password, making the account when it is
@@ -100,7 +120,7 @@ func ResetPassword(gdb *gorm.DB, username, password string) error {
 	if err != nil {
 		return err
 	}
-	return gdb.Transaction(func(tx *gorm.DB) error {
+	err = gdb.Transaction(func(tx *gorm.DB) error {
 		var a Admin
 		err := tx.Where("username = ?", username).First(&a).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -114,6 +134,10 @@ func ResetPassword(gdb *gorm.DB, username, password string) error {
 		}
 		return tx.Where("admin_id = ?", a.ID).Delete(&Session{}).Error
 	})
+	if err != nil {
+		return fmt.Errorf("setting %s's password: %w", username, err)
+	}
+	return nil
 }
 
 // StartSession records a session and returns its token.
@@ -122,28 +146,76 @@ func StartSession(gdb *gorm.DB, adminID uint) (string, error) {
 	err := gdb.Create(&Session{
 		TokenHash: auth.HashToken(tok), AdminID: adminID, ExpiresAt: time.Now().Add(SessionTTL).Unix(),
 	}).Error
-	if err == nil {
-		gdb.Model(&Admin{}).Where("id = ?", adminID).Update("last_login_at", time.Now().Unix())
-	}
 	return tok, err
+}
+
+// AdminNames lists every admin's username.
+func AdminNames(gdb *gorm.DB) ([]string, error) {
+	var names []string
+	if err := gdb.Model(&Admin{}).Order("username").Pluck("username", &names).Error; err != nil {
+		return nil, fmt.Errorf("reading the admins: %w", err)
+	}
+	return names, nil
+}
+
+// AdminByName is the admin with that username, and whether there is one.
+func AdminByName(gdb *gorm.DB, username string) (Admin, bool, error) {
+	var a Admin
+	err := gdb.Where("username = ?", username).First(&a).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Admin{}, false, nil
+	}
+	if err != nil {
+		return Admin{}, false, fmt.Errorf("reading the admin: %w", err)
+	}
+	return a, true, nil
+}
+
+// ChangePassword sets an admin's password and ends every other session of
+// theirs but keep's. A password the kit refuses (auth.ErrShortPassword,
+// auth.ErrLongPassword) changes nothing.
+func ChangePassword(gdb *gorm.DB, adminID uint, password, keep string) error {
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return err
+	}
+	return gdb.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&Admin{}).Where("id = ?", adminID).Update("password_hash", hash).Error; err != nil {
+			return err
+		}
+		return EndOtherSessions(tx, adminID, keep)
+	})
 }
 
 // ErrSignedOut is a missing, unknown or expired session.
 var ErrSignedOut = errors.New("not signed in")
 
 // AdminOf is the admin a session token signs in.
+// A database that cannot be read is an error of its own, not a sign-out.
 func AdminOf(gdb *gorm.DB, token string) (Admin, error) {
-	var s Session
-	if token == "" || gdb.Where("token_hash = ?", auth.HashToken(token)).First(&s).Error != nil {
+	if token == "" {
 		return Admin{}, ErrSignedOut
 	}
+	var s Session
+	err := gdb.Where("token_hash = ?", auth.HashToken(token)).First(&s).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Admin{}, ErrSignedOut
+	}
+	if err != nil {
+		return Admin{}, fmt.Errorf("reading the session: %w", err)
+	}
 	if time.Now().Unix() >= s.ExpiresAt {
-		gdb.Delete(&s)
+		// The sweep removes it too; a failure here only leaves it to that.
+		_ = gdb.Delete(&s).Error
 		return Admin{}, ErrSignedOut
 	}
 	var a Admin
-	if err := gdb.First(&a, s.AdminID).Error; err != nil {
+	err = gdb.First(&a, s.AdminID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Admin{}, ErrSignedOut
+	}
+	if err != nil {
+		return Admin{}, fmt.Errorf("reading the session's admin: %w", err)
 	}
 	return a, nil
 }
