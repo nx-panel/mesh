@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -261,5 +262,55 @@ func TestServerURLMustBeARoot(t *testing.T) {
 		if err := checkServerURL(good); err != nil {
 			t.Errorf("%q: %v", good, err)
 		}
+	}
+}
+
+// TestOpenCloseTwiceLeavesNothingBehind: Headscale runs inside NX Mesh, so
+// stopping it must release what it started — the database, the STUN
+// socket, its goroutines — and starting it again on the same directory
+// must find the same key and policy.
+func TestOpenCloseTwiceLeavesNothingBehind(t *testing.T) {
+	dir := t.TempDir()
+	l, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stun := l.LocalAddr().String()
+	l.Close()
+	opts := Options{Dir: dir, ServerURL: "http://127.0.0.1:1", STUN: stun, STUNListen: stun}
+	before := runtime.NumGoroutine()
+	var key string
+	for i := range 2 {
+		m, err := Open(opts)
+		if err != nil {
+			t.Fatalf("open %d: %v", i, err)
+		}
+		k, err := m.Key()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 && k != key {
+			t.Fatal("the second start made a new key; the first one's is the fleet's")
+		}
+		key = k
+		if err := m.Close(); err != nil {
+			t.Fatalf("close %d: %v", i, err)
+		}
+		// The STUN port is free again.
+		c, err := net.ListenPacket("udp", stun)
+		if err != nil {
+			t.Fatalf("after close %d the STUN port is still held: %v", i, err)
+		}
+		c.Close()
+	}
+	// Goroutines wind down asynchronously; give them a moment, then allow
+	// a few for the runtime and the test's own.
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > before+3 && time.Now().Before(deadline) {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if n := runtime.NumGoroutine(); n > before+3 {
+		buf := make([]byte, 1<<16)
+		t.Fatalf("%d goroutines before, %d after two starts and stops:\n%s", before, n, buf[:runtime.Stack(buf, true)])
 	}
 }
