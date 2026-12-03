@@ -50,9 +50,9 @@ sh install.sh --method docker \
 | `public_url` | The address the nodes reach NX Mesh at — scheme, host and port, no path. It is the endpoint's control URL. |
 | `https` | `panel` (a panel certificate, any port), `acme`, `acme-http`, `off` (plain HTTP, for your own proxy). A self-signed certificate is refused by the nodes' Tailscale. The panel's install form proposes `panel`; by hand, leaving it out is `off`. |
 | `port` | TCP, 8098 by default. |
-| `stun_port` | UDP, 3478 by default; `0` turns STUN off. |
+| `stun_port` | UDP, 3478 by default; `0` turns STUN off. The nodes ask for STUN at `public_url`'s host, so that name must reach this server itself; behind a CDN or another server's proxy, turn STUN off. |
 | `base_path` | The admin's path; at the root only the paths a Tailscale client asks for answer. |
-| `admin_username`, `admin_password` | The first admin, made at the first start; an install over the data an earlier one kept gives its admin this password. It is not used after that, and may be deleted from the install's `.env`. `mesh admin reset-password` is the way back in: it asks for the password and resets the only admin, or the one `-user` names. In docker, `docker exec -it nx-mesh mesh admin reset-password`; installed by script, `cd /opt/nx-addons/mesh && sudo -u nx-mesh bin/mesh admin reset-password -data data`. |
+| `admin_username`, `admin_password` | The first admin, made at the first start; an install over the data an earlier one kept gives this password to the admin of that name (made when there is none) and ends every sign-in. It is not used after that, and may be deleted from the install's `.env`. `mesh admin reset-password` is the way back in: it asks for the password and resets the only admin, or the one `-user` names. In docker, `docker exec -it nx-mesh mesh admin reset-password`; installed by script, `cd /opt/nx-addons/mesh && sudo -u nx-mesh bin/mesh admin reset-password -data data`. |
 | `trusted_proxies`, `listen` | For a reverse proxy in front of NX Mesh. `listen` binds the TCP port only: STUN answers on every interface, since a proxy carries no UDP. |
 
 Open the ports to the nodes: the TCP port, and the STUN port over UDP.

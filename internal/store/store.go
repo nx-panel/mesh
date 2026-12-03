@@ -231,6 +231,14 @@ func EndOtherSessions(gdb *gorm.DB, adminID uint, keep string) error {
 	return gdb.Where("admin_id = ? AND token_hash <> ?", adminID, auth.HashToken(keep)).Delete(&Session{}).Error
 }
 
+// EndAllSessions ends every admin's every session.
+func EndAllSessions(gdb *gorm.DB) error {
+	if err := gdb.Where("1 = 1").Delete(&Session{}).Error; err != nil {
+		return fmt.Errorf("ending the sessions: %w", err)
+	}
+	return nil
+}
+
 // SweepSessions deletes every session past its expiry.
 func SweepSessions(gdb *gorm.DB, now time.Time) error {
 	return gdb.Where("expires_at <= ?", now.Unix()).Delete(&Session{}).Error

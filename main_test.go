@@ -90,6 +90,11 @@ func TestANewInstallOverKeptDataSetsItsPassword(t *testing.T) {
 	if err := store.Set(gdb, "panel.endpoint_id", "7"); err != nil {
 		t.Fatal(err)
 	}
+	a0, _, _ := store.AdminByName(gdb, "admin")
+	oldSession, err := store.StartSession(gdb, a0.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg.AdminPassword = "the-second-password"
 	again, err := addon.New(addon.Config{Manifest: builtinManifest, DataDir: dir, ClaimCode: "SECOND-CODE"})
 	if err != nil {
@@ -104,6 +109,9 @@ func TestANewInstallOverKeptDataSetsItsPassword(t *testing.T) {
 	a, _, _ := store.AdminByName(gdb, "admin")
 	if !auth.CheckPassword(a.PasswordHash, "the-second-password") {
 		t.Fatal("the new install's password was not set")
+	}
+	if _, err := store.AdminOf(gdb, oldSession); err == nil {
+		t.Fatal("a session from before the new install survived it")
 	}
 	if v, _ := store.Lookup(gdb, "panel.endpoint_id"); v != "" {
 		t.Fatalf("the earlier endpoint id %q was kept", v)

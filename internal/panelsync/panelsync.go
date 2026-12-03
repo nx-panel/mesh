@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -87,6 +88,15 @@ type Sync struct {
 
 	kick     chan struct{} // Kick's, made once (kickOnce)
 	kickOnce sync.Once
+
+	// pruneFrom is when Run lets prune remove devices: staleAfter after it
+	// starts. Headscale records a device's last-seen time when it goes,
+	// not while it is connected, so after a stop that was not clean, or one
+	// longer than staleAfter, every device reads as long gone until the
+	// nodes have had the time to reconnect — and one whose node was renamed
+	// meanwhile would be removed for a name it has not had the chance to
+	// change.
+	pruneFrom atomic.Int64
 
 	seenMu sync.Mutex
 	seen   seen
@@ -228,6 +238,7 @@ func (s *Sync) kicks() chan struct{} {
 
 // Run syncs now, then every interval and at each Kick, until ctx ends.
 func (s *Sync) Run(ctx context.Context, every time.Duration) {
+	s.pruneFrom.Store(time.Now().Add(staleAfter).Unix())
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	kick := s.kicks()
@@ -488,6 +499,9 @@ func freeTag(eps []Endpoint) string {
 //     gone, and the old one would otherwise keep its name and address for
 //     good.
 func (s *Sync) prune(ctx context.Context, p Panel) error {
+	if time.Now().Unix() < s.pruneFrom.Load() {
+		return nil
+	}
 	// Devices are named after their nodes only when NX Mesh knows its
 	// endpoint and the admin gave it no hostname of its own; otherwise a
 	// name matches no node, and every quiet device would read as gone.

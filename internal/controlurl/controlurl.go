@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // Check takes an absolute http(s) URL with a host, an optional numeric
@@ -30,8 +31,11 @@ func Check(raw string) error {
 		return fmt.Errorf("the public address %q names no host", raw)
 	case u.User != nil:
 		return fmt.Errorf("the public address %q carries credentials", raw)
-	case (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "":
+	case (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") || u.Opaque != "":
 		return fmt.Errorf("the public address %q has a path; the nodes reach Headscale at the root", raw)
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return fmt.Errorf("the public address %q names no valid port", raw)
 	}
 	if p := u.Port(); p != "" {
 		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {

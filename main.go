@@ -12,7 +12,8 @@
 // (internal/config): NX_OPT_PORT, NX_OPT_PUBLIC_URL, NX_OPT_HTTPS,
 // NX_OPT_STUN_PORT, NX_OPT_BASE_PATH, NX_OPT_ADMIN_USERNAME,
 // NX_OPT_ADMIN_PASSWORD, NX_OPT_TRUSTED_PROXIES, NX_OPT_LISTEN,
-// NX_CLAIM_CODE, NX_DATA_DIR, NX_MANIFEST_FILE, NX_MESH_LOG_LEVEL
+// NX_CLAIM_CODE, NX_PANEL_URL (the panel's address before registration,
+// for https: panel), NX_DATA_DIR, NX_MANIFEST_FILE, NX_MESH_LOG_LEVEL
 // (Headscale's), NX_HTTP_LISTEN (acme-http's port 80), NX_ACME_DIRECTORY
 // and NX_ACME_INSECURE (a test CA).
 package main
@@ -119,7 +120,13 @@ func run() error {
 		return err
 	}
 	defer m.Close()
-	a, err := addon.New(addon.Config{Manifest: raw, DataDir: cfg.DataDir}.FromEnv())
+	// Healthy is Headscale's database answering: the panel's health check
+	// then says whether a node could register, not only that the port is up.
+	healthy := func() error {
+		_, err := m.Policy()
+		return err
+	}
+	a, err := addon.New(addon.Config{Manifest: raw, DataDir: cfg.DataDir, Healthy: healthy}.FromEnv())
 	if err != nil {
 		return fmt.Errorf("the addon: %w", err)
 	}
@@ -231,11 +238,17 @@ func run() error {
 func firstAdmin(gdb *gorm.DB, a *addon.Addon, cfg config.Config) error {
 	if a.NewInstall() {
 		if cfg.AdminPassword != "" {
-			// config.Load names "admin" when the install gave no name.
+			// config.Load names "admin" when the install gave no name. The
+			// admin of that name gets the install's password (made when
+			// there is none); every session ends, any admin's: whoever
+			// installs again owns NX Mesh now.
 			if err := store.ResetPassword(gdb, cfg.AdminUsername, cfg.AdminPassword); err != nil {
 				return fmt.Errorf("the admin of the new install: %w", err)
 			}
-			log.Printf("a new install over kept data: %q has the install's password", cfg.AdminUsername)
+			if err := store.EndAllSessions(gdb); err != nil {
+				return fmt.Errorf("the new install: %w", err)
+			}
+			log.Printf("a new install over kept data: %q has the install's password; every session is ended", cfg.AdminUsername)
 		}
 		if err := panelsync.ForgetEndpoint(gdb); err != nil {
 			return fmt.Errorf("the new install: %w", err)

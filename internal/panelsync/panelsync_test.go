@@ -544,3 +544,23 @@ func TestPruneRemovesNothingWhenDevicesAreNotNamedByNode(t *testing.T) {
 		t.Fatalf("a sync with the admin's hostname: %v, removed %v", err, fm.deleted)
 	}
 }
+
+// TestNothingIsPrunedBeforeTheNodesCouldReconnect: for staleAfter after Run
+// starts, prune removes nothing, whatever the devices' last-seen times say.
+func TestNothingIsPrunedBeforeTheNodesCouldReconnect(t *testing.T) {
+	fm := &fakeMesh{devices: []mesh.Device{{ID: 1, Name: "renamed-while-down", Tags: []string{mesh.Tag}, LastSeen: time.Now().Add(-time.Hour)}}}
+	p := &fakePanel{nodes: []string{"node-a"}}
+	s, _ := setup(t, p)
+	s.Mesh = fm
+	s.see(seen{id: 1, tag: EndpointTag})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Run does one pass and returns
+	s.Run(ctx, time.Hour)
+	if err := s.prune(context.Background(), p); err != nil || len(fm.deleted) != 0 {
+		t.Fatalf("pruned right after the start: %v, removed %v", err, fm.deleted)
+	}
+	s.pruneFrom.Store(time.Now().Add(-time.Second).Unix())
+	if err := s.prune(context.Background(), p); err != nil || len(fm.deleted) != 1 {
+		t.Fatalf("after the grace: %v, removed %v", err, fm.deleted)
+	}
+}

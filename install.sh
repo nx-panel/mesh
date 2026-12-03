@@ -159,7 +159,9 @@ envquote() {
 setenv() {
 	touch "$ENVF"
 	chmod 600 "$ENVF"
-	grep -v "^$1=" "$ENVF" >"${ENVF}.tmp" || true
+	# The copy holds every secret written so far: made private, whatever
+	# the umask.
+	(umask 077 && { grep -v "^$1=" "$ENVF" >"${ENVF}.tmp" || true; })
 	printf '%s=%s\n' "$1" "$(envquote "$2")" >>"${ENVF}.tmp"
 	mv "${ENVF}.tmp" "$ENVF"
 	chmod 600 "$ENVF" # the mv carries the temporary file's mode, not the 600 above
@@ -177,7 +179,7 @@ setenv NX_ADDON_VERSION "${VERSION#v}"
 # unsetenv KEY: drop a line of the .env file.
 unsetenv() {
 	[ -f "$ENVF" ] || return 0
-	grep -v "^$1=" "$ENVF" >"${ENVF}.tmp" || true
+	(umask 077 && { grep -v "^$1=" "$ENVF" >"${ENVF}.tmp" || true; })
 	mv "${ENVF}.tmp" "$ENVF"
 	chmod 600 "$ENVF"
 }
@@ -246,9 +248,13 @@ case "$STUN_NOW" in
 esac
 [ -n "$(getenv NX_OPT_PUBLIC_URL)" ] || die "public_url is required: the address the nodes reach NX Mesh at (--opt public_url=https://<host>:${PORT_NOW})"
 
-# Checked: the answers are the install's.
-mv "$ENVF" "${DIR}/.env"
-ENVF="${DIR}/.env"
+# commit_env makes the checked answers the install's. Each method calls it
+# once its own downloads and checks have passed, so a refused run leaves
+# the running install's .env as it was.
+commit_env() {
+	mv "$ENVF" "${DIR}/.env"
+	ENVF="${DIR}/.env"
+}
 
 case "$METHOD" in
 script)
@@ -281,6 +287,7 @@ script)
 		[ "$got" = "$(printf '%s' "$SHA256" | tr 'A-F' 'a-f')" ] || die "the archive's SHA-256 is ${got}, not the ${SHA256} the release signed"
 	fi
 	tar -xzf "${tmp}/${ARCHIVE}" -C "$tmp"
+	commit_env
 	# Moving from docker, once the new install can no longer fail on a
 	# download or a check: the container would keep the port.
 	if [ -f "${DIR}/compose.yml" ] && command -v docker >/dev/null 2>&1; then
@@ -354,7 +361,8 @@ docker)
 	curl -fsSL -o "${tmp}/SHA256SUMS" "${base}/SHA256SUMS" || die "the release ${VERSION} has no SHA256SUMS; not installing a compose file that cannot be checked"
 	grep " compose.yml\$" "${tmp}/SHA256SUMS" >"${tmp}/expected" || die "SHA256SUMS of ${VERSION} does not list compose.yml"
 	(cd "$tmp" && sha256sum -c expected >/dev/null) || die "compose.yml does not match the release's SHA256SUMS"
-	docker compose -f "${tmp}/compose.yml" --env-file "${DIR}/.env" pull
+	docker compose -f "${tmp}/compose.yml" --env-file "$ENVF" pull
+	commit_env
 	# Moving from the script method, once the new install can no longer
 	# fail on a download or a check: its service would keep the port.
 	if [ -f "/etc/systemd/system/${UNIT}.service" ]; then
