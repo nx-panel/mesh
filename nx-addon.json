@@ -1,10 +1,5 @@
 {
   "api": 1,
-  "slug": "mesh",
-  "name": "NX Mesh",
-  "version": "0.1.0",
-  "publisher": "NX",
-  "license": "GPL-3.0",
   "description": {
     "en": "Runs Headscale for your nodes: the panel's tailscale endpoint joins them to one tailnet of your own, with direct links between them and no relay, so one node can reach another by its tailnet address.",
     "fa": "Headscale را برای نودهایتان اجرا می‌کند: endpoint تیل‌اسکیل پنل آن‌ها را به یک tailnet از خودتان وصل می‌کند، با پیوند مستقیم میانشان و بدون relay، تا هر نود با آدرس tailnet به نود دیگر برسد.",
@@ -12,14 +7,18 @@
     "zh": "为您的节点运行 Headscale：面板的 tailscale endpoint 把它们接入您自己的 tailnet，节点之间直连、无中继，一个节点可以通过 tailnet 地址访问另一个节点。"
   },
   "docs": "https://github.com/nx-panel/mesh",
+  "events": [
+    "panel.addon_removed"
+  ],
+  "health": "/health",
   "install": {
-    "docker": {
-      "image": "ghcr.io/nx-panel/mesh",
-      "compose": "deploy/compose.yml"
-    },
     "binary": {
       "linux-amd64": "mesh-linux-amd64.tar.gz",
       "linux-arm64": "mesh-linux-arm64.tar.gz"
+    },
+    "docker": {
+      "compose": "deploy/compose.yml",
+      "image": "ghcr.io/nx-panel/mesh"
     },
     "options": [
       {
@@ -45,38 +44,38 @@
         "type": "password"
       },
       {
-        "key": "port",
-        "type": "port",
         "default": 8098,
+        "help": {
+          "en": "The TCP port the nodes and the admins reach NX Mesh on.",
+          "fa": "پورت TCP که نودها و ادمین‌ها از آن به NX Mesh می‌رسند.",
+          "ru": "TCP-порт, на котором узлы и администраторы обращаются к NX Mesh.",
+          "zh": "节点和管理员访问 NX Mesh 的 TCP 端口。"
+        },
+        "key": "port",
         "label": {
           "en": "Port",
           "fa": "پورت",
           "ru": "Порт",
           "zh": "端口"
         },
-        "help": {
-          "en": "The TCP port the nodes and the admins reach NX Mesh on.",
-          "fa": "پورت TCP که نودها و ادمین‌ها از آن به NX Mesh می‌رسند.",
-          "ru": "TCP-порт, на котором узлы и администраторы обращаются к NX Mesh.",
-          "zh": "节点和管理员访问 NX Mesh 的 TCP 端口。"
-        }
+        "type": "port"
       },
       {
+        "help": {
+          "en": "The address the nodes reach NX Mesh at — scheme, host and port only, e.g. https://mesh.example.com:8098. It becomes the control URL of the panel's tailscale endpoint; the admin path goes after it.",
+          "fa": "آدرسی که نودها به آن می‌رسند: فقط پروتکل، میزبان و پورت، مثل https://mesh.example.com:8098. همان control URL ِ endpoint تیل‌اسکیل پنل.",
+          "ru": "Адрес для узлов: только схема, хост и порт, напр. https://mesh.example.com:8098. Это control URL endpoint tailscale в панели.",
+          "zh": "节点访问的地址：只含协议、主机和端口，如 https://mesh.example.com:8098。即面板 tailscale endpoint 的 control URL。"
+        },
         "key": "public_url",
-        "type": "url",
-        "required": true,
         "label": {
           "en": "Control server address",
           "fa": "آدرس سرور کنترل",
           "ru": "Адрес сервера управления",
           "zh": "控制服务器地址"
         },
-        "help": {
-          "en": "The address the nodes reach NX Mesh at — scheme, host and port only, e.g. https://mesh.example.com:8098. It becomes the control URL of the panel's tailscale endpoint; the admin path goes after it.",
-          "fa": "آدرسی که نودها به آن می‌رسند: فقط پروتکل، میزبان و پورت، مثل https://mesh.example.com:8098. همان control URL ِ endpoint تیل‌اسکیل پنل.",
-          "ru": "Адрес для узлов: только схема, хост и порт, напр. https://mesh.example.com:8098. Это control URL endpoint tailscale в панели.",
-          "zh": "节点访问的地址：只含协议、主机和端口，如 https://mesh.example.com:8098。即面板 tailscale endpoint 的 control URL。"
-        }
+        "required": true,
+        "type": "url"
       },
       {
         "choices": [
@@ -103,21 +102,21 @@
         "type": "choice"
       },
       {
-        "key": "stun_port",
-        "type": "number",
         "default": 3478,
+        "help": {
+          "en": "NX Mesh answers STUN here so a node whose public address is not on its network interface (1:1 NAT: AWS, Google Cloud, Azure, Oracle…) learns it. Nothing is relayed. 0 turns it off; two such nodes then cannot find each other.",
+          "fa": "پاسخ STUN برای نود پشت NAT یک‌به‌یک (AWS، Azure، Oracle…) تا آدرس عمومی‌اش را بفهمد. بدون relay. ۰ = خاموش.",
+          "ru": "Ответ STUN для узла за NAT 1:1 (AWS, Azure, Oracle…), чтобы он узнал свой публичный адрес. Без ретрансляции. 0 — выключить.",
+          "zh": "为 1:1 NAT 后的节点（AWS、Azure、Oracle 等）应答 STUN，使其得知公网地址。不中继。0 为关闭。"
+        },
+        "key": "stun_port",
         "label": {
           "en": "STUN port (UDP)",
           "fa": "پورت STUN (UDP)",
           "ru": "Порт STUN (UDP)",
           "zh": "STUN 端口（UDP）"
         },
-        "help": {
-          "en": "NX Mesh answers STUN here so a node whose public address is not on its network interface (1:1 NAT: AWS, Google Cloud, Azure, Oracle…) learns it. Nothing is relayed. 0 turns it off; two such nodes then cannot find each other.",
-          "fa": "پاسخ STUN برای نود پشت NAT یک‌به‌یک (AWS، Azure، Oracle…) تا آدرس عمومی‌اش را بفهمد. بدون relay. ۰ = خاموش.",
-          "ru": "Ответ STUN для узла за NAT 1:1 (AWS, Azure, Oracle…), чтобы он узнал свой публичный адрес. Без ретрансляции. 0 — выключить.",
-          "zh": "为 1:1 NAT 后的节点（AWS、Azure、Oracle 等）应答 STUN，使其得知公网地址。不中继。0 为关闭。"
-        }
+        "type": "number"
       },
       {
         "help": {
@@ -169,28 +168,30 @@
       }
     ]
   },
+  "license": "GPL-3.0",
+  "name": "NX Mesh",
+  "publisher": "NX",
+  "requires": {
+    "panel": "\u003e=0.3.0"
+  },
   "scopes": [
     {
-      "scope": "pool:read",
-      "purpose": "to find the tailscale endpoint NX Mesh made in your pool and check it still points at NX Mesh"
+      "purpose": "to find the tailscale endpoint NX Mesh made in your pool and check it still points at NX Mesh",
+      "scope": "pool:read"
     },
     {
-      "scope": "pool:write",
-      "purpose": "to make one tailscale endpoint in your pool and keep its control URL and key current; this scope could change any inbound, outbound or endpoint, and NX Mesh writes only that one"
+      "purpose": "to make one tailscale endpoint in your pool and keep its control URL and key current; this scope could change any inbound, outbound or endpoint, and NX Mesh writes only that one",
+      "scope": "pool:write"
     },
     {
-      "scope": "nodes:read",
-      "purpose": "to remove from the tailnet the devices of nodes you deleted"
+      "purpose": "to remove from the tailnet the devices of nodes you deleted",
+      "scope": "nodes:read"
     }
   ],
-  "events": [
-    "panel.addon_removed"
-  ],
-  "webhook": "/nx/events",
   "setup": "/nx/setup",
-  "health": "/health",
+  "signature": "HGEgwEAG9qifZAWH8hFiDqAgogQ3GJLXqGtZIzl/Y+9niPhO/igZOCK8FRA9wQd45C6+QyVAB4ejQkZfoS4iBQ==",
+  "slug": "mesh",
   "ui": "/",
-  "requires": {
-    "panel": ">=0.3.0"
-  }
+  "version": "0.1.0",
+  "webhook": "/nx/events"
 }
