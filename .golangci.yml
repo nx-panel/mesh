@@ -1,0 +1,61 @@
+version: "2"
+
+run:
+  build-tags: []
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - noctx
+    - misspell
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+    - usestdlibvars
+  exclusions:
+    generated: lax
+    presets:
+      - std-error-handling
+    paths:
+      # Headscale's own code, copied and trimmed (UPSTREAM.md): kept as close
+      # to upstream as it can be so the next copy diffs cleanly, not linted
+      # to this repository's taste.
+      - internal/hscontrol
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - bodyclose
+          - noctx
+      # ST1005 (capitalized error strings) conflicts with user-facing API error
+      # copy that handlers write verbatim into JSON responses.
+      - linters:
+          - staticcheck
+        text: "ST1005:"
+      # The admin's Persian words join with ZWNJ, written as text so a
+      # translator reads them.
+      - path: internal/web/i18n\.go
+        linters:
+          - staticcheck
+        text: "ST1018:"
+      # QF1008 wants embedded-struct selectors elided (req.Template.X -> req.X).
+      # The request wrappers spell the embedded model out on purpose so it stays
+      # obvious which fields are persisted alongside &req.Template.
+      - linters:
+          - staticcheck
+        text: "QF1008:"
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/nx-panel/mesh
+  exclusions:
+    paths:
+      - internal/hscontrol

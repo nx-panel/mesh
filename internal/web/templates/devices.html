@@ -1,0 +1,18 @@
+{{define "content"}}{{$l := .Lang}}{{$b := .Base}}
+<h1>{{t $l "nav.devices"}}</h1>
+<p class="mute">{{t $l "devices.help"}}</p>
+<div class="card">
+{{if .Data}}<div class="scroll"><table>
+<thead><tr><th>{{t $l "devices.name"}}</th><th>{{t $l "devices.addresses"}}</th><th>{{t $l "devices.endpoints"}}</th><th>{{t $l "devices.state"}}</th><th>{{t $l "devices.seen"}}</th><th></th></tr></thead>
+<tbody>{{range .Data}}<tr>
+<td>{{.Name}}</td>
+<td class="mono">{{join .Addresses " "}}</td>
+<td class="mono">{{join .Endpoints " "}}{{if not .Public}}<br><span class="warn">{{t $l "devices.private"}}</span>{{end}}</td>
+<td>{{if .Online}}<span class="pill on">{{t $l "devices.online"}}</span>{{else}}<span class="pill">{{t $l "devices.offline"}}</span>{{end}}</td>
+<td>{{when $l .LastSeen}}</td>
+<td><form method="post" action="{{$b}}/devices/{{.ID}}/delete" onsubmit="return confirm(this.dataset.q)" data-q="{{t $l "devices.delete.confirm"}}"><button class="danger" type="submit">{{t $l "devices.delete"}}</button></form></td>
+</tr>{{end}}</tbody>
+</table></div>
+{{else}}<p class="mute">{{t $l "devices.none"}}</p>{{end}}
+</div>
+{{end}}

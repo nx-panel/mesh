@@ -1,0 +1,34 @@
+# NX Mesh's local stack, beside the panel's: built from this checkout, its
+# data in ./data. An install uses deploy/compose.yml and the published image.
+#
+#   cp .env.example .env            # once: the first admin's password, the claim code
+#   scripts/sign.sh -dev            # signed.json: the manifest with the development key
+#   docker compose up -d --build    # again after every change
+#
+# The development key is trusted only by a panel built with -tags addondev.
+# The admin: http://localhost:8098/admin/. Registered from the local panel
+# as http://host.docker.internal:8098/admin with the claim code in .env.
+# The nodes reach the control server at http://host.docker.internal:8098.
+services:
+  mesh:
+    build: .
+    container_name: nx-mesh
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file: .env
+    environment:
+      NX_OPT_PORT: "8098"
+      NX_OPT_BASE_PATH: "/admin"
+      NX_OPT_HTTPS: "off"
+      NX_OPT_STUN_PORT: "3478"
+      NX_OPT_PUBLIC_URL: "http://host.docker.internal:8098"
+      NX_MANIFEST_FILE: /run/nx/manifest.json
+      NX_MESH_LOG_LEVEL: info
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8098:8098"
+      - "3478:3478/udp"
+    volumes:
+      - ./data:/data
+      - ./signed.json:/run/nx/manifest.json:ro

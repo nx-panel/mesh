@@ -1,0 +1,13 @@
+{{define "content"}}
+<div class="card" style="max-width:420px;margin:40px auto">
+<h1>{{t .Lang "title"}}</h1>
+<p class="mute">{{t .Lang "tagline"}}</p>
+<form method="post" action="{{.Base}}/login">
+<label for="username">{{t .Lang "username"}}</label>
+<input id="username" name="username" type="text" autocomplete="username" required>
+<label for="password">{{t .Lang "password"}}</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<p><button class="primary" type="submit">{{t .Lang "login"}}</button></p>
+</form>
+</div>
+{{end}}

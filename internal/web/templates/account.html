@@ -1,0 +1,13 @@
+{{define "content"}}{{$l := .Lang}}{{$b := .Base}}
+<h1>{{t $l "nav.account"}}</h1>
+<div class="card" style="max-width:520px">
+<h2>{{t $l "account.password"}} — {{.Admin}}</h2>
+<form method="post" action="{{$b}}/account/password">
+<label for="current">{{t $l "account.current"}}</label>
+<input id="current" name="current" type="password" autocomplete="current-password" required>
+<label for="new">{{t $l "account.new"}}</label>
+<input id="new" name="new" type="password" autocomplete="new-password" minlength="10" required>
+<p><button class="primary" type="submit">{{t $l "account.save"}}</button></p>
+</form>
+</div>
+{{end}}

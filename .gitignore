@@ -1,0 +1,5 @@
+/data/
+/mesh
+/signed.json
+*.key
+.env

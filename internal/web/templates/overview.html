@@ -1,0 +1,36 @@
+{{define "content"}}{{$l := .Lang}}{{$b := .Base}}{{with .Data}}
+<h1>{{t $l "nav.overview"}}</h1>
+<p class="mute">{{t $l "tagline"}}</p>
+<div class="card">
+<h2>{{t $l "control"}}</h2>
+<p><code>{{.ControlURL}}</code></p>
+<p class="mute">{{t $l "control.help"}}</p>
+{{if .Plain}}<p class="warn">{{t $l "control.plain"}}</p>{{end}}
+<h2>{{t $l "stun"}}</h2>
+<p>{{if .STUN}}{{tf $l "stun.on" .STUN}}{{else}}<span class="warn">{{t $l "stun.off"}}</span>{{end}}</p>
+</div>
+<div class="card">
+<h2>{{t $l "panel"}}</h2>
+{{if .Status.Registered}}<p>{{tf $l "panel.ok" .PanelURL}}</p>{{else}}<p>{{tf $l "panel.none" .ClaimCode}}</p>{{end}}
+{{if .Status.Registered}}
+<h2>{{t $l "endpoint"}}</h2>
+{{if .Status.Missing}}<p class="warn">{{t $l "endpoint.missing"}}</p>
+<form method="post" action="{{$b}}/endpoint/recreate"><button type="submit">{{t $l "endpoint.recreate"}}</button></form>
+{{else if .Status.EndpointID}}<p>{{tf $l "endpoint.tag" .Status.Tag .Status.EndpointID}}</p>
+{{else}}<p class="mute">{{t $l "endpoint.none"}}</p>{{end}}
+<p class="mute">{{tf $l "sync.last" (when $l .Status.LastSync)}}</p>
+{{if .Status.LastError}}<p class="warn">{{tf $l "sync.error" .Status.LastError}}</p>{{end}}
+<form method="post" action="{{$b}}/sync"><button type="submit">{{t $l "sync"}}</button></form>
+{{end}}
+</div>
+<div class="card">
+<h2>{{t $l "key"}}</h2>
+<p class="mute">{{tf $l "key.help" "tag:nx-node"}}</p>
+<details><summary>{{t $l "key.show"}}</summary><p><code>{{.Key}}</code></p></details>
+<form method="post" action="{{$b}}/key/new">
+<p class="warn">{{t $l "key.new.warn"}}</p>
+<label class="row" style="color:inherit"><input type="checkbox" name="confirm" value="yes"> {{t $l "key.new.confirm"}}</label>
+<p><button class="danger" type="submit">{{t $l "key.new"}}</button></p>
+</form>
+</div>
+{{end}}{{end}}

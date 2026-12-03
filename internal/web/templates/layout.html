@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="{{.Lang}}" dir="{{.Dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{t .Lang "title"}}</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0f1216);--card:light-dark(#fff,#171b21);--ink:light-dark(#16191d,#e7eaee);--mute:light-dark(#5d6672,#97a1ad);--rule:light-dark(#e2e5ea,#272d36);--accent:#2563eb;--ok:#0f8a5f;--bad:#c2410c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Vazirmatn,Tahoma,sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--rule)}
+.bar{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+.brand{font-weight:700;font-size:17px;margin-inline-end:auto}
+nav a{color:var(--mute);text-decoration:none;padding:6px 2px;border-bottom:2px solid transparent}
+nav a.on{color:var(--ink);border-color:var(--accent)}
+nav{display:flex;gap:16px;flex-wrap:wrap}
+main{max-width:1080px;margin:0 auto;padding:20px 16px 48px}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:10px;padding:18px 20px;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:16px;margin:0 0 10px}
+.mute{color:var(--mute)}
+.flash{padding:10px 14px;border-radius:8px;margin-bottom:16px;border:1px solid}
+.flash.ok{border-color:var(--ok);color:var(--ok)}
+.flash.bad{border-color:var(--bad);color:var(--bad);overflow-wrap:anywhere}
+code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;direction:ltr;unicode-bidi:isolate;overflow-wrap:anywhere}
+button,.btn{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--rule);background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.danger{border-color:var(--bad);color:var(--bad)}
+input[type=text],input[type=password],textarea{font:inherit;font-size:16px;width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--rule);background:var(--bg);color:var(--ink)}
+textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;min-height:420px;direction:ltr}
+label{display:block;margin:10px 0 4px;color:var(--mute)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.warn{color:var(--bad)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:start;padding:8px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{color:var(--mute);font-weight:600;font-size:13px}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;border:1px solid var(--rule)}
+.pill.on{border-color:var(--ok);color:var(--ok)}
+.langs a{color:var(--mute);font-size:13px;text-decoration:none;margin-inline-start:8px}
+.inline{display:inline}
+footer{max-width:1080px;margin:0 auto;padding:0 16px 24px;color:var(--mute);font-size:13px}
+</style>
+</head>
+<body>
+<header><div class="bar">
+<span class="brand">{{t .Lang "title"}}</span>
+{{if .Admin}}<nav>
+<a href="{{.Base}}/" class="{{if eq .Page "overview"}}on{{end}}">{{t .Lang "nav.overview"}}</a>
+<a href="{{.Base}}/devices" class="{{if eq .Page "devices"}}on{{end}}">{{t .Lang "nav.devices"}}</a>
+<a href="{{.Base}}/policy" class="{{if eq .Page "policy"}}on{{end}}">{{t .Lang "nav.policy"}}</a>
+<a href="{{.Base}}/account" class="{{if eq .Page "account"}}on{{end}}">{{t .Lang "nav.account"}}</a>
+</nav>
+<form method="post" action="{{.Base}}/logout" class="inline"><button type="submit">{{t .Lang "logout"}}</button></form>{{end}}
+<span class="langs">{{range .Languages}}<a href="{{$.Base}}/lang/{{.Code}}" lang="{{.Code}}">{{.Name}}</a>{{end}}</span>
+</div></header>
+<main>
+{{if .Flash}}<div class="flash ok">{{.Flash}}</div>{{end}}
+{{if .FlashErr}}<div class="flash bad">{{.FlashErr}}</div>{{end}}
+{{template "content" .}}
+</main>
+<footer>{{tf .Lang "version" .Version}} · <a href="https://github.com/juanfont/headscale" rel="noopener">Headscale</a> (BSD-3-Clause)</footer>
+</body>
+</html>

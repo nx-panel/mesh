@@ -1,0 +1,11 @@
+{{define "content"}}{{$l := .Lang}}{{$b := .Base}}
+<h1>{{t $l "nav.policy"}}</h1>
+<p class="mute">{{t $l "policy.help"}}</p>
+<div class="card">
+<form method="post" action="{{$b}}/policy">
+<textarea name="policy" spellcheck="false" aria-label="policy">{{.Data}}</textarea>
+<p class="row"><button class="primary" type="submit">{{t $l "policy.save"}}</button></p>
+</form>
+<form method="post" action="{{$b}}/policy/default"><button type="submit">{{t $l "policy.default"}}</button></form>
+</div>
+{{end}}

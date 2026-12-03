@@ -1,0 +1,31 @@
+# NX Mesh's compose stack. The install writes .env beside this file with
+# the answers to the manifest's options (NX_OPT_*), the panel's address
+# and the claim code; `docker compose up -d` starts it.
+services:
+  mesh:
+    image: ghcr.io/nx-panel/mesh:${NX_ADDON_VERSION:-latest}
+    container_name: nx-mesh
+    restart: unless-stopped
+    stop_grace_period: 20s
+    env_file: .env
+    environment:
+      # The install's listen address is where the ports are published
+      # (below); inside the container NX Mesh listens on every interface.
+      NX_OPT_LISTEN: ""
+    # The port may be below 1024 — acme serves on 443 — and the image's
+    # user is not root.
+    sysctls:
+      - net.ipv4.ip_unprivileged_port_start=0
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      # On the install's listen address when it names one (install.sh).
+      - "${NX_PORT_PUBLISH:-${NX_OPT_PORT:-8098}:${NX_OPT_PORT:-8098}}"
+      # STUN for nodes behind 1:1 NAT (stun_port; 0 publishes a loopback
+      # port nothing uses).
+      - "${NX_STUN_PUBLISH:-${NX_OPT_STUN_PORT:-3478}:${NX_OPT_STUN_PORT:-3478}/udp}"
+      # The CA's HTTP-01 check (https=acme-http): port 80, else a loopback
+      # port nothing uses.
+      - "${NX_HTTP_PUBLISH:-127.0.0.1::8080}"
+    volumes:
+      - ./data:/data
