@@ -16,7 +16,7 @@
 <h2>{{t $l "endpoint"}}</h2>
 {{if .Status.Missing}}<p class="warn">{{t $l "endpoint.missing"}}</p>
 <form method="post" action="{{$b}}/endpoint/recreate"><button type="submit">{{t $l "endpoint.recreate"}}</button></form>
-{{else if .Status.EndpointID}}<p>{{tf $l "endpoint.tag" .Status.Tag .Status.EndpointID}}</p>
+{{else if .Status.EndpointID}}<p>{{tf $l "endpoint.tag" .Status.Tag (printf "%d" .Status.EndpointID)}}</p>
 {{else}}<p class="mute">{{t $l "endpoint.none"}}</p>{{end}}
 <p class="mute">{{tf $l "sync.last" (when $l .Status.LastSync)}}</p>
 {{if .Status.LastError}}<p class="warn">{{tf $l "sync.error" .Status.LastError}}</p>{{end}}

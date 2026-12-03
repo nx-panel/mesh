@@ -126,8 +126,8 @@ func TestSignInAndPages(t *testing.T) {
 			if code != http.StatusOK || !strings.Contains(body, `lang="`+lang+`"`) {
 				t.Fatalf("%s in %s: %d", page, lang, code)
 			}
-			if strings.Contains(body, "<no value>") {
-				t.Fatalf("%s in %s renders <no value>", page, lang)
+			if strings.Contains(body, "<no value>") || strings.Contains(body, "%!") {
+				t.Fatalf("%s in %s renders a missing value or a bad format verb", page, lang)
 			}
 		}
 	}
@@ -189,6 +189,17 @@ func TestAnyPublic(t *testing.T) {
 	for ep, want := range cases {
 		if got := anyPublic([]string{ep}); got != want {
 			t.Errorf("%s: %v, want %v", ep, got, want)
+		}
+	}
+}
+
+// TestTheEndpointLineFormats: the one line that takes a number renders it
+// as one in every language, not as a Go format error.
+func TestTheEndpointLineFormats(t *testing.T) {
+	for lang := range words {
+		got := funcs["tf"].(func(string, string, ...any) string)(lang, "endpoint.tag", "nx-mesh", "28")
+		if strings.Contains(got, "%!") || !strings.Contains(got, "28") || !strings.Contains(got, "nx-mesh") {
+			t.Errorf("%s: %q", lang, got)
 		}
 	}
 }
