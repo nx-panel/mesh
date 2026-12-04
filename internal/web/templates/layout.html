@@ -10,7 +10,8 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Vazirmatn,Tahoma,sans-serif}
 header{background:var(--card);border-bottom:1px solid var(--rule)}
 .bar{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
-.brand{font-weight:700;font-size:17px;margin-inline-end:auto}
+.brand{font-weight:700;font-size:17px;margin-inline-end:auto;display:flex;align-items:center;gap:8px}
+.brand img{border-radius:6px}
 nav a{color:var(--mute);text-decoration:none;padding:6px 2px;border-bottom:2px solid transparent}
 nav a.on{color:var(--ink);border-color:var(--accent)}
 nav{display:flex;gap:16px;flex-wrap:wrap}
@@ -41,11 +42,13 @@ th{color:var(--mute);font-weight:600;font-size:13px}
 .inline{display:inline}
 footer{max-width:1080px;margin:0 auto;padding:0 16px 24px;color:var(--mute);font-size:13px}
 </style>
+<link rel="icon" type="image/svg+xml" href="{{.Base}}/favicon.svg">
+<link rel="apple-touch-icon" href="{{.Base}}/apple-touch-icon.png">
 <script src="{{.Base}}/confirm.js" defer></script>
 </head>
 <body>
 <header><div class="bar">
-<span class="brand">{{t .Lang "title"}}</span>
+<span class="brand"><img src="{{.Base}}/favicon.svg" alt="" width="24" height="24">{{t .Lang "title"}}</span>
 {{if .Admin}}<nav>
 <a href="{{.Base}}/" class="{{if eq .Page "overview"}}on{{end}}">{{t .Lang "nav.overview"}}</a>
 <a href="{{.Base}}/devices" class="{{if eq .Page "devices"}}on{{end}}">{{t .Lang "nav.devices"}}</a>

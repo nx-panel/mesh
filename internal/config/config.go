@@ -128,8 +128,8 @@ var logLevels = []string{"trace", "debug", "info", "warn", "error"}
 // (internal/web's routes): a base path named like one would send the
 // admin's redirects in a loop, or to the wrong page.
 var AdminRoots = []string{
-	"login", "logout", "lang", "confirm.js", "key", "sync", "endpoint",
-	"panel", "devices", "policy", "account", ".well-known",
+	"login", "logout", "lang", "confirm.js", "favicon.svg", "apple-touch-icon.png",
+	"key", "sync", "endpoint", "panel", "devices", "policy", "account", ".well-known",
 }
 
 // Addr is where the port listens.

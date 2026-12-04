@@ -287,6 +287,39 @@ func TestTheAdminRunsNoInlineScript(t *testing.T) {
 	}
 }
 
+// TestTheIconIsServedAndLinked: every page, the sign-in page included,
+// names the icon under the admin's base path, and both files answer there.
+func TestTheIconIsServedAndLinked(t *testing.T) {
+	srv, c := server(t, "/mesh-admin")
+	base := srv.URL + "/mesh-admin"
+	code, page := get(t, c, base+"/login")
+	if code != http.StatusOK {
+		t.Fatalf("login: %d", code)
+	}
+	for _, want := range []string{
+		`rel="icon" type="image/svg+xml" href="/mesh-admin/favicon.svg"`,
+		`rel="apple-touch-icon" href="/mesh-admin/apple-touch-icon.png"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("the sign-in page lacks %s", want)
+		}
+	}
+	for path, ctype := range map[string]string{"/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"} {
+		resp, err := c.Get(base + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != ctype || len(body) == 0 {
+			t.Fatalf("%s: %d %q, %d bytes", path, resp.StatusCode, resp.Header.Get("Content-Type"), len(body))
+		}
+		if http.DetectContentType(body) == "image/png" != (ctype == "image/png") {
+			t.Fatalf("%s is not what it says it is", path)
+		}
+	}
+}
+
 // TestAdminPostsRefuseAnotherOrigin: a form on another site cannot act on
 // a signed-in admin's behalf.
 func TestAdminPostsRefuseAnotherOrigin(t *testing.T) {

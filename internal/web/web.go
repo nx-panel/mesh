@@ -57,6 +57,13 @@ const confirmJS = `document.addEventListener("submit", function (e) {
 //go:embed templates/*.html
 var templateFS embed.FS
 
+// iconFS holds NX Mesh's icon: favicon.svg for the browser tab and the
+// header, apple-touch-icon.png (180 px, no transparency) for a phone's home
+// screen.
+//
+//go:embed static/favicon.svg static/apple-touch-icon.png
+var iconFS embed.FS
+
 // Server is NX Mesh's HTTP side.
 type Server struct {
 	DB      *gorm.DB
@@ -125,6 +132,8 @@ func (s *Server) routes() http.Handler {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		_, _ = w.Write([]byte(confirmJS))
 	})
+	admin.HandleFunc("GET /favicon.svg", serveIcon("favicon.svg", "image/svg+xml"))
+	admin.HandleFunc("GET /apple-touch-icon.png", serveIcon("apple-touch-icon.png", "image/png"))
 	admin.HandleFunc("GET /{$}", s.signedIn(s.overview))
 	admin.HandleFunc("POST /key/new", s.signedIn(s.newKey))
 	admin.HandleFunc("POST /sync", s.signedIn(s.syncNow))
@@ -154,6 +163,20 @@ func (s *Server) routes() http.Handler {
 	}
 	root.Handle("/", kitweb.Mount(s.Cfg.BasePath, adminSide))
 	return s.proxies.Handler(root)
+}
+
+// serveIcon answers with one of the icon files. They change only with a
+// release, so a browser may keep them for a day, unlike the admin's pages.
+func serveIcon(name, contentType string) http.HandlerFunc {
+	body, err := iconFS.ReadFile("static/" + name)
+	if err != nil {
+		panic("web: no embedded icon " + name) // a build without the file is a broken build
+	}
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(body)
+	}
 }
 
 // ServeHTTPS serves every route over HTTPS until ctx ends; with https off
