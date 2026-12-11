@@ -299,12 +299,13 @@ func TestTheIconIsServedAndLinked(t *testing.T) {
 	for _, want := range []string{
 		`rel="icon" type="image/svg+xml" href="/mesh-admin/favicon.svg"`,
 		`rel="apple-touch-icon" href="/mesh-admin/apple-touch-icon.png"`,
+		`src:url("/mesh-admin/vazirmatn.woff2") format("woff2")`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("the sign-in page lacks %s", want)
 		}
 	}
-	for path, ctype := range map[string]string{"/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png"} {
+	for path, ctype := range map[string]string{"/favicon.svg": "image/svg+xml", "/apple-touch-icon.png": "image/png", "/vazirmatn.woff2": "font/woff2"} {
 		resp, err := c.Get(base + path)
 		if err != nil {
 			t.Fatal(err)

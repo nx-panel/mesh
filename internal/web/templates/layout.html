@@ -5,9 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{t .Lang "title"}}</title>
 <style>
+/* Vazirmatn, served by NX Mesh itself; the range keeps it to Arabic script, so
+   it can come first and Latin text never downloads it. */
+@font-face{font-family:Vazirmatn;src:url("{{.Base}}/vazirmatn.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF,U+200C-200F}
 :root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#0f1216);--card:light-dark(#fff,#171b21);--ink:light-dark(#16191d,#e7eaee);--mute:light-dark(#5d6672,#97a1ad);--rule:light-dark(#e2e5ea,#272d36);--accent:#2563eb;--ok:#0f8a5f;--bad:#c2410c}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Vazirmatn,Tahoma,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Vazirmatn,system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
 header{background:var(--card);border-bottom:1px solid var(--rule)}
 .bar{max-width:1080px;margin:0 auto;padding:12px 16px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
 .brand{font-weight:700;font-size:17px;margin-inline-end:auto;display:flex;align-items:center;gap:8px}

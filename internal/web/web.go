@@ -59,9 +59,11 @@ var templateFS embed.FS
 
 // iconFS holds NX Mesh's icon: favicon.svg for the browser tab and the
 // header, apple-touch-icon.png (180 px, no transparency) for a phone's home
-// screen.
+// screen; and vazirmatn.woff2, the Persian face (SIL OFL 1.1,
+// static/OFL-vazirmatn.txt), served from here so Persian never waits on
+// another host.
 //
-//go:embed static/favicon.svg static/apple-touch-icon.png
+//go:embed static/favicon.svg static/apple-touch-icon.png static/vazirmatn.woff2
 var iconFS embed.FS
 
 // Server is NX Mesh's HTTP side.
@@ -134,6 +136,7 @@ func (s *Server) routes() http.Handler {
 	})
 	admin.HandleFunc("GET /favicon.svg", serveIcon("favicon.svg", "image/svg+xml"))
 	admin.HandleFunc("GET /apple-touch-icon.png", serveIcon("apple-touch-icon.png", "image/png"))
+	admin.HandleFunc("GET /vazirmatn.woff2", serveIcon("vazirmatn.woff2", "font/woff2"))
 	admin.HandleFunc("GET /{$}", s.signedIn(s.overview))
 	admin.HandleFunc("POST /key/new", s.signedIn(s.newKey))
 	admin.HandleFunc("POST /sync", s.signedIn(s.syncNow))
@@ -165,8 +168,9 @@ func (s *Server) routes() http.Handler {
 	return s.proxies.Handler(root)
 }
 
-// serveIcon answers with one of the icon files. They change only with a
-// release, so a browser may keep them for a day, unlike the admin's pages.
+// serveIcon answers with one of the embedded files (the icons, the font). They
+// change only with a release, so a browser may keep them for a day, unlike the
+// admin's pages.
 func serveIcon(name, contentType string) http.HandlerFunc {
 	body, err := iconFS.ReadFile("static/" + name)
 	if err != nil {
