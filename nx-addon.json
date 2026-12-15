@@ -189,9 +189,9 @@
     }
   ],
   "setup": "/nx/setup",
-  "signature": "HGEgwEAG9qifZAWH8hFiDqAgogQ3GJLXqGtZIzl/Y+9niPhO/igZOCK8FRA9wQd45C6+QyVAB4ejQkZfoS4iBQ==",
+  "signature": "+d6Ld0x02PL9oBf2xyfsUR66K7PMfweE6ntey87PWIuAa1Vibe2kuFV4gEbaR3w+I0hD+ca5PDgDdFhsuDOrAA==",
   "slug": "mesh",
   "ui": "/",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "webhook": "/nx/events"
 }
