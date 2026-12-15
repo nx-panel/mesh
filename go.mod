@@ -114,8 +114,10 @@ require (
 	google.golang.org/protobuf v1.36.12 // indirect
 	gorm.io/driver/postgres v1.6.3 // indirect
 	gvisor.dev/gvisor v0.0.0-20261117040555-0303b2605d5e // indirect
-	modernc.org/libc v1.83.2 // indirect
+	// libc and memory stay at exactly the versions modernc.org/sqlite's own
+	// go.mod names: its authors support no other pair.
+	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.13.2 // indirect
+	modernc.org/memory v1.12.1 // indirect
 	modernc.org/sqlite v1.64.0 // indirect
 )

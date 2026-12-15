@@ -128,7 +128,7 @@ var logLevels = []string{"trace", "debug", "info", "warn", "error"}
 // (internal/web's routes): a base path named like one would send the
 // admin's redirects in a loop, or to the wrong page.
 var AdminRoots = []string{
-	"login", "logout", "lang", "confirm.js", "favicon.svg", "apple-touch-icon.png",
+	"login", "logout", "lang", "confirm.js", "favicon.svg", "apple-touch-icon.png", "vazirmatn.woff2",
 	"key", "sync", "endpoint", "panel", "devices", "policy", "account", ".well-known",
 }
 

@@ -23,6 +23,7 @@ func TestLoadRefusesWhatCannotRun(t *testing.T) {
 		{"base path on a control path", map[string]string{"NX_OPT_PUBLIC_URL": "https://m.example", "NX_OPT_BASE_PATH": "key"}, "base_path"},
 		{"base path on an admin page", map[string]string{"NX_OPT_PUBLIC_URL": "https://m.example", "NX_OPT_BASE_PATH": "login"}, "base_path"},
 		{"base path on another admin page", map[string]string{"NX_OPT_PUBLIC_URL": "https://m.example", "NX_OPT_BASE_PATH": "Devices"}, "base_path"},
+		{"base path on the admin's font", map[string]string{"NX_OPT_PUBLIC_URL": "https://m.example", "NX_OPT_BASE_PATH": "vazirmatn.woff2"}, "base_path"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

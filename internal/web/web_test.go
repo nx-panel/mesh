@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -465,5 +467,25 @@ func TestNXMeshsOwnErrorsAreSaidInTheAdminsLanguage(t *testing.T) {
 	}
 	if got := errText("zh", errors.New("headscale: bad acl")); got != "headscale: bad acl" {
 		t.Fatalf("another error: %q", got)
+	}
+}
+
+// TestEveryAdminRouteIsAnAdminRoot: the first path segment of every route
+// routes() registers is in config.AdminRoots, so no base path can take the
+// name of one of the admin's own pages. It reads web.go because a ServeMux
+// does not list its patterns.
+func TestEveryAdminRouteIsAnAdminRoot(t *testing.T) {
+	src, err := os.ReadFile("web.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := regexp.MustCompile(`admin\.HandleFunc\("[A-Z]+ /([^/"{]+)`).FindAllSubmatch(src, -1)
+	if len(routes) < 10 {
+		t.Fatalf("found %d admin routes in web.go; the pattern no longer matches how they are registered", len(routes))
+	}
+	for _, m := range routes {
+		if seg := string(m[1]); !slices.Contains(config.AdminRoots, seg) {
+			t.Errorf("/%s is an admin route and not in config.AdminRoots", seg)
+		}
 	}
 }
